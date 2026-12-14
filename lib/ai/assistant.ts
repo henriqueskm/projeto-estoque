@@ -86,6 +86,12 @@ import { createAssistantSupplierOrderFinalizationPreview } from "@/lib/assistant
 import { routePurchaseRecommendationQuestion } from "@/lib/ai/purchase-recommendation-routing";
 import { buildAssistantCapabilityHelp } from "@/lib/ai/assistant-capabilities";
 import {
+  AssistantAgentError,
+  isAssistantAgentEnabled,
+  runAssistantAgent,
+} from "@/lib/ai/assistant-agent";
+import { isOpenAnalysisQuestion } from "@/lib/ai/assistant-agent-routing";
+import {
   isSemanticManualActionPreparationAllowed,
   routeAssistantMessageSemantically,
   type AssistantSemanticQuery,
@@ -129,6 +135,8 @@ import {
 
 export type AssistantQuestionDependencies = Partial<{
   semanticRouter: typeof routeAssistantMessageSemantically;
+  agentRunner: typeof runAssistantAgent;
+  agentEnabled: boolean;
   itemLookupReader: typeof consultAssistantItem;
   inventorySummaryReader: typeof consultAssistantInventoryItemSummary;
   inventoryMultiSummaryReader: typeof consultAssistantInventoryMultiItemSummary;
@@ -480,6 +488,62 @@ function mapProviderError(error: unknown): AssistantServiceError {
   }
 
   return new AssistantServiceError("UPSTREAM");
+}
+
+type AgentAnswerInput = {
+  message: string;
+  firstName: string | null;
+  recentConversation: AssistantRecentConversationMessage[];
+  dependencies: AssistantQuestionDependencies;
+};
+
+const agentErrorCodes: Record<AssistantAgentError["code"], AssistantServiceErrorCode> = {
+  CONFIGURATION: "CONFIGURATION",
+  TIMEOUT: "TIMEOUT",
+  RATE_LIMIT: "RATE_LIMIT",
+  TOOL: "TOOL",
+  EMPTY: "EMPTY_RESPONSE",
+  UPSTREAM: "UPSTREAM",
+};
+
+function isAgentAvailable(dependencies: AssistantQuestionDependencies) {
+  return dependencies.agentEnabled ?? isAssistantAgentEnabled();
+}
+
+// Read-only agent: it can consult stock, monthly movement, history and orders,
+// but never changes data. Answers carry no structured context of their own.
+async function answerWithAgent(input: AgentAnswerInput): Promise<AssistantChatSuccess> {
+  try {
+    const { message } = await (input.dependencies.agentRunner ?? runAssistantAgent)({
+      message: input.message,
+      recentConversation: input.recentConversation,
+      firstName: input.firstName,
+    });
+    return {
+      message,
+      contextItemQuery: null,
+      contextItemReferenceKind: null,
+      contextSupplierOrderId: null,
+      contextSupplierOrderCatalogCode: null,
+    };
+  } catch (error) {
+    if (error instanceof AssistantAgentError) throw new AssistantServiceError(agentErrorCodes[error.code]);
+    throw mapProviderError(error);
+  }
+}
+
+// Where the Assistant used to answer "escolha uma opção", try the agent first
+// and keep the old clarification only if the agent is off or fails.
+async function answerWithAgentOrClarify(
+  input: AgentAnswerInput,
+  clarification: () => AssistantChatSuccess,
+): Promise<AssistantChatSuccess> {
+  if (!isAgentAvailable(input.dependencies)) return clarification();
+  try {
+    return await answerWithAgent(input);
+  } catch {
+    return clarification();
+  }
 }
 
 async function executeStockQuery<T>(operation: () => Promise<T>) {
@@ -1371,6 +1435,27 @@ export async function answerAssistantQuestion(
     return { message: operationalConfirmationGuard };
   }
 
+  const hasPendingSelection = Boolean(
+    selectedSupplierOrderItemId || inventoryAction || stockEntrySelection || stockOutputSelection ||
+    configurationAssemblySelection || configurationDisassemblySelection,
+  );
+  const hasOperationalRoute =
+    supplierOrderStockEntryRoute.kind !== "NOT_SUPPLIER_ORDER_STOCK_ENTRY" ||
+    manualStockEntryRoute.kind !== "NOT_MANUAL_STOCK_ENTRY" ||
+    manualStockOutputRoute.kind !== "NOT_MANUAL_STOCK_OUTPUT" ||
+    configurationAssemblyRoute.kind !== "NOT_CONFIGURATION_ASSEMBLY" ||
+    configurationDisassemblyRoute.kind !== "NOT_CONFIGURATION_DISASSEMBLY" ||
+    supplierOrderFinalizationRoute.kind !== "NOT_FINALIZATION" ||
+    pickupRoute.kind !== "NOT_PICKUP_ACTION";
+  if (
+    !hasPendingSelection &&
+    !hasOperationalRoute &&
+    isAgentAvailable(dependencies) &&
+    isOpenAnalysisQuestion(message)
+  ) {
+    return answerWithAgent({ message, firstName, recentConversation, dependencies });
+  }
+
   if (statisticsRoute.kind === "QUERY") {
     return answerAssistantStatistics(statisticsRoute.request);
   }
@@ -1749,6 +1834,10 @@ export async function answerAssistantQuestion(
           contextSupplierOrderCatalogCode: null,
         };
       }
+    }
+
+    if (semanticResult.intent === "ANALYSIS" && isAgentAvailable(dependencies)) {
+      return answerWithAgent({ message, firstName, recentConversation, dependencies });
     }
 
     if (semanticResult.intent === "CHAT") {
@@ -2136,6 +2225,7 @@ export async function answerAssistantQuestion(
   }
 
   if (clarificationRoute?.kind === "GENERIC") {
+    return answerWithAgentOrClarify({ message, firstName, recentConversation, dependencies }, () => {
     const block = createGenericClarificationBlock();
 
     return {
@@ -2145,6 +2235,7 @@ export async function answerAssistantQuestion(
       contextSupplierOrderId: null,
       contextSupplierOrderCatalogCode: null,
     };
+    });
   }
 
   const supplierOrderMessage =
@@ -2213,6 +2304,7 @@ export async function answerAssistantQuestion(
   }
 
   if (intent === "AMBIGUOUS") {
+    return answerWithAgentOrClarify({ message, firstName, recentConversation, dependencies }, () => {
     const block = createGenericClarificationBlock();
 
     return {
@@ -2222,6 +2314,7 @@ export async function answerAssistantQuestion(
       contextSupplierOrderId: null,
       contextSupplierOrderCatalogCode: null,
     };
+    });
   }
 
   if (intent === "SUMMARY") {
@@ -2292,6 +2385,7 @@ export async function answerAssistantQuestion(
   const query = resolveItemQuery(message, lastItemQuery);
 
   if (!query) {
+    return answerWithAgentOrClarify({ message, firstName, recentConversation, dependencies }, () => {
     const block = createGenericClarificationBlock();
 
     return {
@@ -2301,6 +2395,7 @@ export async function answerAssistantQuestion(
       contextSupplierOrderId: null,
       contextSupplierOrderCatalogCode: null,
     };
+    });
   }
 
   const unfilteredLookup = await executeStockQuery(() =>
