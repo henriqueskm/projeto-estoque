@@ -2,6 +2,10 @@
 
 import { redirect, RedirectType } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import {
+  signInFailureMessages,
+  signInWithPasswordOrExplain,
+} from "@/lib/auth-password-sign-in";
 
 export type LoginState = {
   error?: string;
@@ -36,19 +40,18 @@ export async function login(
   }
 
   const supabase = await createClient();
-  const { data, error } = await supabase.auth.signInWithPassword({
-    email,
-    password,
-  });
+  const signIn = await signInWithPasswordOrExplain(() =>
+    supabase.auth.signInWithPassword({ email, password }),
+  );
 
-  if (error || !data.user) {
-    return { error: "Email ou senha inválidos." };
+  if (!signIn.ok) {
+    return { error: signInFailureMessages[signIn.reason] };
   }
 
   const { data: profile, error: profileError } = await supabase
     .from("profiles")
     .select("id")
-    .eq("id", data.user.id)
+    .eq("id", signIn.user.id)
     .eq("is_active", true)
     .maybeSingle();
 

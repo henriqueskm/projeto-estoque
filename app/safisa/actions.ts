@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import { signInFailureMessages, signInWithPasswordOrExplain } from "@/lib/auth-password-sign-in";
 import {
   getSafisaOrder,
   listSafisaOrders,
@@ -65,8 +66,16 @@ export async function safisaLogin(
   if (Object.keys(fieldErrors).length) return { fieldErrors };
 
   const supabase = await createClient();
-  const { data, error } = await supabase.auth.signInWithPassword({ email, password });
-  if (error || !data.user) return { error: "E-mail ou senha inválidos." };
+  const signIn = await signInWithPasswordOrExplain(() =>
+    supabase.auth.signInWithPassword({ email, password }),
+  );
+  if (!signIn.ok) {
+    return {
+      error: signIn.reason === "INVALID_CREDENTIALS"
+        ? "E-mail ou senha inválidos."
+        : signInFailureMessages[signIn.reason],
+    };
+  }
 
   try {
     await listSafisaOrders(supabase);
