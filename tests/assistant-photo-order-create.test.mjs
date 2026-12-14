@@ -320,3 +320,15 @@ test("serviço de criação não contém caminhos de estoque, Safisa ou imagem/G
   const source = readFileSync(new URL("../lib/assistant-supplier-order-photo-create.ts", import.meta.url), "utf8");
   assert.doesNotMatch(source, /stock_movements|movement_batches|stock_balances|ready_quantity|Safisa|Gemini|base64|image/i);
 });
+
+test("criação por foto mantém a ordem dos itens da foto", async () => {
+  const photoOrder = await prepareSupplierOrderPhotoCreate(prepareInput, userId, preparationDependencies());
+  assert.equal(photoOrder.ok, true);
+  assert.deepEqual(photoOrder.preparation.lines.map((line) => [line.code, line.quantity]), [["10A", 2], ["091/VF", 2]]);
+  const reversed = await prepareSupplierOrderPhotoCreate(
+    { ...prepareInput, lines: [{ code: "091/VF", quantity: 2 }, { code: "10A", quantity: 1 }] },
+    userId, preparationDependencies(),
+  );
+  assert.equal(reversed.ok, true);
+  assert.deepEqual(reversed.preparation.lines.map((line) => line.code), ["091/VF", "10A"]);
+});
