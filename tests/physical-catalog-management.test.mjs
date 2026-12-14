@@ -60,7 +60,7 @@ test("same-key retry stays same-key; completed replay reverified before success"
 });
 test("auth and input validation fail closed before RPC; preview is read-only", async () => {
   active = false; assert.equal((await managePhysicalCatalog(request, key)).ok, false); assert.equal(calls.length, 0);
-  active = true; assert.equal((await managePhysicalCatalog({ ...request, reason: "" }, key)).ok, false); assert.equal(calls.length, 0);
+  active = true; assert.equal((await managePhysicalCatalog({ ...request, reason: "x".repeat(501) }, key)).ok, false); assert.equal(calls.length, 0);
   assert.equal((await loadPhysicalCatalogPreview(id)).ok, true); assert.deepEqual(calls.map(c => c.name), ["get_physical_catalog_item_preview"]);
 });
 test("metadata post-commit verification allows genuine concurrent stock changes, not changed metadata", () => {
