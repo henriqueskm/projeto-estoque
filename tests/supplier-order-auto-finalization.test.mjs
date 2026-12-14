@@ -47,7 +47,7 @@ test("UI consumes final receipt, closes active detail before refresh and clearly
 });
 test("only one new pending migration, after all 45 reconciled versions",()=>{
   const versions=JSON.parse(read("tests/fixtures/nk-migration-history-20261023.json")).versions;
-  // Later forward-only migrations (e.g. 20261214180000) are allowed; this guards the history up to this PR.
+  // Later forward-only migrations (e.g. 20261214201228) are allowed; this guards the history up to this PR.
   const names=readdirSync(new URL("../supabase/migrations/",import.meta.url)).filter(n=>n.endsWith(".sql")&&n.split("_")[0]<="20261023043855");
   assert.equal(names.length,46); assert.deepEqual(names.filter(n=>!versions.includes(n.split("_")[0])),["20261023043855_auto_finalize_integral_supplier_order_pickup.sql"]);
 });

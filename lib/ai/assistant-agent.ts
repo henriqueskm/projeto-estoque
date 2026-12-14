@@ -40,7 +40,7 @@ export class AssistantAgentError extends Error {
   }
 }
 
-// Views of the assistant_read schema (migration 20261214180000). Keep in sync.
+// Views of the assistant_read schema (migration 20261214201228). Keep in sync.
 export const assistantReadViewCatalog = `Views disponíveis (PostgreSQL, schema assistant_read; use só estes nomes, sem prefixo de schema):
 - itens(item_id, codigo, descricao, tipo, tipo_codigo[SERVO|INSTALLATION_KIT|REPAIR_KIT|LOOSE_PART], modelo, ativo, estoque_minimo, saldo_avulso, montado_em_caixas). Servo: saldo_avulso = sem kit; total físico = saldo_avulso + montado_em_caixas.
 - caixas_completas(configuracao_id, codigo_principal, codigos, descricao, servo_codigo, servo_modelo, kit_codigo, saldo_montado, estoque_minimo, ativo, servo_id, kit_id)

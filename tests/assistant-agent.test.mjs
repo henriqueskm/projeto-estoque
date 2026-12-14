@@ -317,7 +317,7 @@ test("operação de estoque nunca vai para o agente, mesmo com palavras de anál
 });
 
 const migrationSql = readFileSync(
-  new URL("../supabase/migrations/20261214180000_assistant_read_only_query.sql", import.meta.url), "utf8",
+  new URL("../supabase/migrations/20261214201228_assistant_read_only_query.sql", import.meta.url), "utf8",
 ).replace(/\r\n/g, "\n");
 
 test("migration da consulta livre: só leitura, RLS do usuário e nada fora do assistant_read", () => {
