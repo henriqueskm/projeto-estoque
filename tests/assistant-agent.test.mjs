@@ -185,7 +185,7 @@ test("agente usa gpt-6.1-terra, consulta ferramentas e devolve a resposta final"
 
   assert.equal(result.message, "Sugiro baixar o mínimo do Cód. 2A de 10 para 4.");
   assert.deepEqual(result.toolsUsed, ["consultar_estoque", "movimento_mensal"]);
-  assert.deepEqual(progress, ["Consultando o estoque", "Calculando entradas e saídas por mês"]);
+  assert.deepEqual(progress, ["Entendendo a pergunta", "Consultando o estoque", "Calculando entradas e saídas por mês", "Analisando os dados"]);
   assert.deepEqual(executorCalls.map(([name]) => name), ["estoque", "mensal"]);
   assert.equal(requests.length, 2);
   const [first, second] = requests;
@@ -371,4 +371,104 @@ test("agente usa a consulta livre e recebe o erro do SQL para corrigir", async (
   assert.equal(sqls.length, 2);
   const firstOutput = requests[1].input.find((entry) => entry.type === "function_call_output");
   assert.match(firstOutput.output, /does not exist/);
+});
+
+function streamingFetcher(rounds, requests) {
+  return async (url, options) => {
+    assert.equal(url, "https://api.openai.com/v1/responses");
+    const body = JSON.parse(options.body);
+    requests.push(body);
+    assert.equal(body.stream, true);
+    const { deltas = [], output } = rounds.shift();
+    const events = [
+      ...deltas.map((delta) => ({ type: "response.output_text.delta", delta })),
+      { type: "response.completed", response: { status: "completed", output } },
+    ];
+    // Split the SSE text in odd places to exercise the buffering.
+    const text = events.map((event) => `event: ${event.type}\r\ndata: ${JSON.stringify(event)}\r\n\r\n`).join("");
+    const encoder = new TextEncoder();
+    return new Response(new ReadableStream({
+      start(controller) {
+        for (let index = 0; index < text.length; index += 37) controller.enqueue(encoder.encode(text.slice(index, index + 37)));
+        controller.close();
+      },
+    }), { headers: { "Content-Type": "text/event-stream" } });
+  };
+}
+
+test("etapas ao vivo: pensando → consultando → escrevendo, com o texto em pedaços", async () => {
+  const requests = [];
+  const events = [];
+  const deltas = [];
+  const result = await runAssistantAgent({
+    message: "Quanto sai por mês?", recentConversation: [], firstName: null, apiKey: "k",
+    executors: {
+      consultar_estoque: async () => ({}), movimento_mensal: async () => ({ total: 3 }),
+      historico_movimentacoes: async () => ({}), pedidos_fornecedor: async () => ({}), consulta_livre: async () => ({}),
+    },
+    onProgress: (progress) => events.push(`${progress.kind}:${progress.label}`),
+    onTextDelta: (text) => deltas.push(text),
+    fetcher: streamingFetcher([
+      {
+        deltas: ["Vou ", "olhar"],
+        output: [
+          { type: "message", role: "assistant", content: [{ type: "output_text", text: "Vou olhar" }] },
+          { type: "function_call", call_id: "c1", name: "movimento_mensal", arguments: JSON.stringify({ direcao: "SAIDA", meses: 3, texto: null, limite: 10 }) },
+        ],
+      },
+      {
+        deltas: ["Saem ", "3 por mês", "."],
+        output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "Saem 3 por mês." }] }],
+      },
+    ], requests),
+  });
+  assert.equal(result.message, "Saem 3 por mês.");
+  assert.deepEqual(deltas, ["Vou ", "olhar", "Saem ", "3 por mês", "."]);
+  assert.deepEqual(events, [
+    "THINKING:Entendendo a pergunta",
+    "WRITING:Escrevendo a resposta",
+    "TEXT_RESET:Analisando os dados",
+    "TOOL:Calculando entradas e saídas por mês",
+    "THINKING:Analisando os dados",
+    "WRITING:Escrevendo a resposta",
+  ]);
+  assert.equal(requests.length, 2);
+});
+
+test("stream da tela: lê etapas, texto acumulado e o resultado final", async () => {
+  const { encodeAssistantChatStreamEvent, readAssistantChatStream } = await import("../lib/assistant-chat-stream.ts");
+  const chunks = [
+    { type: "step", label: "Entendendo a pergunta" },
+    { type: "delta", text: "Olá" },
+    { type: "reset", label: "Analisando os dados" },
+    { type: "delta", text: "Saem " },
+    { type: "delta", text: "3." },
+    { type: "result", status: 200, data: { message: "Saem 3." } },
+  ].map((event) => encodeAssistantChatStreamEvent(event));
+  const joined = new Uint8Array(chunks.reduce((total, chunk) => total + chunk.length, 0));
+  let offset = 0;
+  for (const chunk of chunks) { joined.set(chunk, offset); offset += chunk.length; }
+  const body = new ReadableStream({
+    start(controller) {
+      for (let index = 0; index < joined.length; index += 7) controller.enqueue(joined.slice(index, index + 7));
+      controller.close();
+    },
+  });
+  const steps = [];
+  const texts = [];
+  const result = await readAssistantChatStream(body, { onStep: (label) => steps.push(label), onText: (text) => texts.push(text) });
+  assert.deepEqual(steps, ["Entendendo a pergunta", "Analisando os dados"]);
+  assert.deepEqual(texts, ["Olá", "", "Saem ", "Saem 3."]);
+  assert.deepEqual(result, { status: 200, data: { message: "Saem 3." } });
+});
+
+test("rota do chat envia etapas em NDJSON só quando o cliente pede", () => {
+  const route = readFileSync(new URL("../app/api/assistant/chat/route.ts", import.meta.url), "utf8");
+  assert.match(route, /request\.headers\.get\("accept"\)\?\.includes\(assistantChatStreamContentType\)/);
+  assert.match(route, /agentProgress:/);
+  assert.match(route, /agentTextDelta:/);
+  assert.match(route, /send\(\{ type: "result", status: 200, data: result \}\)/);
+  const home = readFileSync(new URL("../components/assistant-home.tsx", import.meta.url), "utf8");
+  assert.match(home, /Accept: `\$\{assistantChatStreamContentType\}, application\/json`/);
+  assert.match(home, /<AssistantLiveProgress steps=\{liveSteps\} text=\{liveText\} \/>/);
 });

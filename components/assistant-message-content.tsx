@@ -1,19 +1,15 @@
 import { Fragment, type ReactNode } from "react";
-
-type MarkdownListBlock = {
-  type: "unordered-list" | "ordered-list";
-  items: string[];
-};
-
-type MarkdownBlock =
-  | { type: "paragraph"; lines: string[] }
-  | MarkdownListBlock;
+import {
+  parseMarkdownBlocks,
+  tableColumnAlignment,
+  unescapeMarkdown,
+  type MarkdownTableBlock,
+  type TableAlignment,
+} from "@/lib/assistant-markdown";
 
 const inlineMarkdownPattern =
   /(\*\*[^*\n]+\*\*|\[[^\]\n]+\]\([^\s)]+\))/g;
 const markdownLinkPattern = /^\[([^\]\n]+)\]\(([^\s)]+)\)$/;
-const unorderedListPattern = /^\s*[-*+]\s+(.+)$/;
-const orderedListPattern = /^\s*\d+[.)]\s+(.+)$/;
 
 function getSafeLink(value: string) {
   try {
@@ -84,63 +80,89 @@ function renderInlineMarkdown(value: string, keyPrefix: string): ReactNode[] {
   return nodes;
 }
 
-function parseMarkdownBlocks(content: string): MarkdownBlock[] {
-  const blocks: MarkdownBlock[] = [];
-  let paragraphLines: string[] = [];
-  let currentListType: MarkdownListBlock["type"] | null = null;
-  let currentListItems: string[] = [];
+const alignmentClass: Record<TableAlignment, string> = {
+  left: "text-left",
+  center: "text-center",
+  right: "text-right tabular-nums",
+};
 
-  function flushParagraph() {
-    if (paragraphLines.length > 0) {
-      blocks.push({ type: "paragraph", lines: paragraphLines });
-      paragraphLines = [];
-    }
-  }
+// "Cód. 1 · MBF-015" → code on the first line, model smaller below, so the
+// first column stays narrow on phones.
+function renderRowLabel(value: string, key: string) {
+  const separator = value.match(/\s+[·—–]\s+|\s+-\s+/);
+  if (!separator || separator.index === undefined) return renderInlineMarkdown(value, key);
+  const main = value.slice(0, separator.index);
+  const detail = value.slice(separator.index + separator[0].length);
+  return (
+    <>
+      <span className="block whitespace-nowrap">{renderInlineMarkdown(main, `${key}-main`)}</span>
+      <span className="block text-xs leading-4 font-semibold text-text-muted">
+        {renderInlineMarkdown(detail, `${key}-detail`)}
+      </span>
+    </>
+  );
+}
 
-  function flushList() {
-    if (currentListType && currentListItems.length > 0) {
-      blocks.push({ type: currentListType, items: currentListItems });
-      currentListType = null;
-      currentListItems = [];
-    }
-  }
+function renderTable(block: MarkdownTableBlock, blockIndex: number) {
+  const alignments = block.header.map((_, columnIndex) => tableColumnAlignment(block, columnIndex));
 
-  for (const line of content.replace(/\r\n?/g, "\n").split("\n")) {
-    if (!line.trim()) {
-      flushParagraph();
-      flushList();
-      continue;
-    }
-
-    const unorderedItem = line.match(unorderedListPattern)?.[1];
-    const orderedItem = line.match(orderedListPattern)?.[1];
-    const listType = unorderedItem
-      ? "unordered-list"
-      : orderedItem
-        ? "ordered-list"
-        : null;
-    const listItem = unorderedItem ?? orderedItem;
-
-    if (listType && listItem) {
-      flushParagraph();
-
-      if (currentListType !== listType) {
-        flushList();
-        currentListType = listType;
-      }
-
-      currentListItems.push(listItem);
-      continue;
-    }
-
-    flushList();
-    paragraphLines.push(line);
-  }
-
-  flushParagraph();
-  flushList();
-
-  return blocks;
+  return (
+    <div
+      key={`table-${blockIndex}`}
+      className="-mx-1 max-w-full overflow-x-auto rounded-xl border border-border-neutral bg-surface"
+      role="region"
+      aria-label="Tabela"
+      tabIndex={0}
+    >
+      <table className="w-full border-collapse text-[0.8125rem] leading-5 sm:text-sm">
+        <thead className="bg-brand-charcoal text-white">
+          <tr>
+            {block.header.map((cell, columnIndex) => (
+              <th
+                key={`table-${blockIndex}-h-${columnIndex}`}
+                scope="col"
+                className={`px-1.5 py-2 align-bottom text-xs leading-4 font-black sm:px-2.5 sm:text-sm ${alignmentClass[alignments[columnIndex]]} ${
+                  columnIndex === 0 ? "sticky left-0 z-10 bg-brand-charcoal" : ""
+                }`}
+              >
+                {renderInlineMarkdown(unescapeMarkdown(cell), `table-${blockIndex}-h-${columnIndex}`)}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {block.rows.map((row, rowIndex) => (
+            <tr
+              key={`table-${blockIndex}-r-${rowIndex}`}
+              className="border-t border-border-neutral/70 odd:bg-surface even:bg-app-background"
+            >
+              {row.map((cell, columnIndex) => {
+                const Cell = columnIndex === 0 ? "th" : "td";
+                return (
+                  <Cell
+                    key={`table-${blockIndex}-r-${rowIndex}-${columnIndex}`}
+                    {...(columnIndex === 0 ? { scope: "row" } : {})}
+                    className={`px-1.5 py-2 align-top first:pl-2.5 last:pr-2.5 sm:px-2.5 ${alignmentClass[alignments[columnIndex]]} ${
+                      columnIndex === 0
+                        ? "sticky left-0 z-10 min-w-[6rem] bg-inherit font-bold text-text-primary"
+                        : "whitespace-nowrap"
+                    }`}
+                  >
+                    {columnIndex === 0
+                      ? renderRowLabel(unescapeMarkdown(cell), `table-${blockIndex}-r-${rowIndex}`)
+                      : renderInlineMarkdown(
+                          unescapeMarkdown(cell),
+                          `table-${blockIndex}-r-${rowIndex}-${columnIndex}`,
+                        )}
+                  </Cell>
+                );
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
 }
 
 function renderParagraph(lines: string[], blockIndex: number) {
@@ -149,7 +171,7 @@ function renderParagraph(lines: string[], blockIndex: number) {
       {lines.map((line, lineIndex) => (
         <Fragment key={`paragraph-${blockIndex}-line-${lineIndex}`}>
           {lineIndex > 0 ? <br /> : null}
-          {renderInlineMarkdown(line, `paragraph-${blockIndex}-${lineIndex}`)}
+          {renderInlineMarkdown(unescapeMarkdown(line), `paragraph-${blockIndex}-${lineIndex}`)}
         </Fragment>
       ))}
     </p>
@@ -166,6 +188,18 @@ export function AssistantMessageContent({ content }: { content: string }) {
           return renderParagraph(block.lines, blockIndex);
         }
 
+        if (block.type === "table") {
+          return renderTable(block, blockIndex);
+        }
+
+        if (block.type === "heading") {
+          return (
+            <p key={`heading-${blockIndex}`} className="pt-1 font-black text-text-primary">
+              {renderInlineMarkdown(unescapeMarkdown(block.text), `heading-${blockIndex}`)}
+            </p>
+          );
+        }
+
         const List = block.type === "ordered-list" ? "ol" : "ul";
 
         return (
@@ -178,7 +212,7 @@ export function AssistantMessageContent({ content }: { content: string }) {
             {block.items.map((item, itemIndex) => (
               <li key={`${block.type}-${blockIndex}-${itemIndex}`}>
                 {renderInlineMarkdown(
-                  item,
+                  unescapeMarkdown(item),
                   `${block.type}-${blockIndex}-${itemIndex}`,
                 )}
               </li>

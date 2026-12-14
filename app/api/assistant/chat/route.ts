@@ -20,7 +20,13 @@ import {
 import {
   answerAssistantQuestion,
   AssistantServiceError,
+  type AssistantQuestionDependencies,
 } from "@/lib/ai/assistant";
+import {
+  assistantChatStreamContentType,
+  encodeAssistantChatStreamEvent,
+  type AssistantChatStreamEvent,
+} from "@/lib/assistant-chat-stream";
 import { createClient } from "@/lib/supabase/server";
 
 // The read-only agent may consult several tools before answering.
@@ -106,34 +112,44 @@ async function authenticateRequest(): Promise<AuthenticationResult> {
 }
 
 function serviceErrorResponse(error: AssistantServiceError) {
+  const { message, status } = serviceErrorDetails(error);
+  return errorResponse(message, status);
+}
+
+function serviceErrorDetails(error: AssistantServiceError): { message: string; status: number } {
   switch (error.code) {
     case "CONFIGURATION":
-      return errorResponse(
-        "O Assistente IA ainda não está configurado. Procure o administrador.",
-        503,
-      );
+      return {
+        message:
+          "O Assistente IA ainda não está configurado. Procure o administrador.",
+        status: 503,
+      };
     case "RATE_LIMIT":
-      return errorResponse(
-        "O Assistente atingiu temporariamente o limite de uso. Aguarde alguns instantes e tente novamente.",
-        429,
-      );
+      return {
+        message:
+          "O Assistente atingiu temporariamente o limite de uso. Aguarde alguns instantes e tente novamente.",
+        status: 429,
+      };
     case "TIMEOUT":
-      return errorResponse(
-        "A consulta demorou mais que o esperado. Tente novamente.",
-        504,
-      );
+      return {
+        message:
+          "A consulta demorou mais que o esperado. Tente novamente.",
+        status: 504,
+      };
     case "TOOL":
-      return errorResponse(
-        "Não foi possível concluir a consulta agora. Tente reformular a pergunta.",
-        502,
-      );
+      return {
+        message:
+          "Não foi possível concluir a consulta agora. Tente reformular a pergunta.",
+        status: 502,
+      };
     case "EMPTY_RESPONSE":
     case "UNAVAILABLE":
     case "UPSTREAM":
-      return errorResponse(
-        "O Assistente IA está indisponível no momento. Tente novamente.",
-        error.code === "UNAVAILABLE" ? 503 : 502,
-      );
+      return {
+        message:
+          "O Assistente IA está indisponível no momento. Tente novamente.",
+        status: error.code === "UNAVAILABLE" ? 503 : 502,
+      };
   }
 }
 
@@ -270,8 +286,8 @@ export async function POST(request: Request) {
     return errorResponse("A opção de desmontagem selecionada não é válida.", 400);
   }
 
-  try {
-    const answer = await answerAssistantQuestion(
+  const answer = (dependencies: AssistantQuestionDependencies = {}) =>
+    answerAssistantQuestion(
       message,
       conversationContext.itemQuery,
       conversationContext.supplierOrderId,
@@ -287,16 +303,57 @@ export async function POST(request: Request) {
       configurationDisassemblySelection,
       recentConversation,
       conversationContext,
-    );
-    const conversationalAnswer = addAssistantConversationalCopy(answer);
-
-    return NextResponse.json<AssistantChatSuccess>({
-      ...conversationalAnswer,
-      conversationContext: deriveAssistantConversationContext(
-        conversationContext,
-        conversationalAnswer,
-      ),
+      dependencies,
+    ).then((result): AssistantChatSuccess => {
+      const conversationalAnswer = addAssistantConversationalCopy(result);
+      return {
+        ...conversationalAnswer,
+        conversationContext: deriveAssistantConversationContext(
+          conversationContext,
+          conversationalAnswer,
+        ),
+      };
     });
+
+  // Clients that accept NDJSON get live steps and the answer text as it is
+  // written; the last line is always the same final payload as the JSON path.
+  if (request.headers.get("accept")?.includes(assistantChatStreamContentType)) {
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        const send = (event: AssistantChatStreamEvent) => {
+          try { controller.enqueue(encodeAssistantChatStreamEvent(event)); } catch { /* client left */ }
+        };
+        try {
+          const result = await answer({
+            agentProgress: (progress) => send(
+              progress.kind === "TEXT_RESET"
+                ? { type: "reset", label: progress.label }
+                : { type: "step", label: progress.label },
+            ),
+            agentTextDelta: (text) => send({ type: "delta", text }),
+          });
+          send({ type: "result", status: 200, data: result });
+        } catch (error) {
+          const details = error instanceof AssistantServiceError
+            ? serviceErrorDetails(error)
+            : { message: "O Assistente IA está indisponível no momento. Tente novamente.", status: 502 };
+          send({ type: "result", status: details.status, data: { error: details.message } });
+        } finally {
+          try { controller.close(); } catch { /* already closed */ }
+        }
+      },
+    });
+    return new Response(stream, {
+      headers: {
+        "Content-Type": `${assistantChatStreamContentType}; charset=utf-8`,
+        "Cache-Control": "no-store, no-transform",
+        "X-Accel-Buffering": "no",
+      },
+    });
+  }
+
+  try {
+    return NextResponse.json<AssistantChatSuccess>(await answer());
   } catch (error) {
     if (error instanceof AssistantServiceError) {
       return serviceErrorResponse(error);
