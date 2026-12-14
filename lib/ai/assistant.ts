@@ -89,6 +89,7 @@ import {
   AssistantAgentError,
   isAssistantAgentEnabled,
   runAssistantAgent,
+  type AssistantAgentProgress,
 } from "@/lib/ai/assistant-agent";
 import { isOpenAnalysisQuestion } from "@/lib/ai/assistant-agent-routing";
 import {
@@ -137,6 +138,9 @@ export type AssistantQuestionDependencies = Partial<{
   semanticRouter: typeof routeAssistantMessageSemantically;
   agentRunner: typeof runAssistantAgent;
   agentEnabled: boolean;
+  // Live steps and streamed answer text for the chat route.
+  agentProgress: (progress: AssistantAgentProgress) => void;
+  agentTextDelta: (text: string) => void;
   itemLookupReader: typeof consultAssistantItem;
   inventorySummaryReader: typeof consultAssistantInventoryItemSummary;
   inventoryMultiSummaryReader: typeof consultAssistantInventoryMultiItemSummary;
@@ -518,6 +522,8 @@ async function answerWithAgent(input: AgentAnswerInput): Promise<AssistantChatSu
       message: input.message,
       recentConversation: input.recentConversation,
       firstName: input.firstName,
+      onProgress: input.dependencies.agentProgress,
+      onTextDelta: input.dependencies.agentTextDelta,
     });
     return {
       message,

@@ -25,6 +25,7 @@ import {
   SendIcon,
 } from "@/components/icons";
 import { AssistantMessageContent } from "@/components/assistant-message-content";
+import { AssistantLiveProgress } from "@/components/assistant-live-progress";
 import { AssistantAttentionSummaryView } from "@/components/assistant-attention-summary";
 import { AssistantCameraCapture } from "@/components/assistant-camera-capture";
 import { AssistantVoiceDictation } from "@/components/assistant-voice-dictation";
@@ -71,6 +72,10 @@ import {
   type AssistantSupplierOrderFinalizationPreviewBlock,
   type AssistantSupplierOrderFinalizationResultBlock,
 } from "@/lib/assistant-types";
+import {
+  assistantChatStreamContentType,
+  readAssistantChatStream,
+} from "@/lib/assistant-chat-stream";
 import { appendAssistantVoiceTranscript } from "@/lib/assistant-voice-contract";
 import { assistantNewConversationRequestEvent } from "@/lib/assistant-ui-events";
 import {
@@ -192,6 +197,10 @@ export function AssistantHome({
   const [feedback, setFeedback] = useState<string | null>(null);
   const [isPending, setIsPending] = useState(false);
   const [isAnalyzingPhoto, setIsAnalyzingPhoto] = useState(false);
+  // Live steps of the current answer ("Entendendo a pergunta", "Consultando o
+  // estoque"...) and the answer text while it is being written.
+  const [liveSteps, setLiveSteps] = useState<string[]>([]);
+  const [liveText, setLiveText] = useState("");
   const [isRefreshingStock, startStockRefresh] = useTransition();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const conversationRef = useRef<HTMLElement>(null);
@@ -584,29 +593,52 @@ export function AssistantHome({
           ? { configurationDisassemblySelection: context.configurationDisassemblySelection }
           : {}),
       };
+      setLiveSteps([]);
+      setLiveText("");
       const response = await fetch("/api/assistant/chat", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Accept: `${assistantChatStreamContentType}, application/json`,
+        },
         body: JSON.stringify(requestBody),
       });
-      const result: unknown = await response.json().catch(() => null);
+      let responseOk = response.ok;
+      let result: unknown = null;
+      if (
+        response.ok &&
+        response.body &&
+        response.headers.get("content-type")?.includes(assistantChatStreamContentType)
+      ) {
+        const streamed = await readAssistantChatStream(response.body, {
+          onStep: (label) =>
+            setLiveSteps((current) =>
+              current[current.length - 1] === label ? current : [...current, label],
+            ),
+          onText: setLiveText,
+        });
+        responseOk = Boolean(streamed && streamed.status < 400);
+        result = streamed?.data ?? null;
+      } else {
+        result = await response.json().catch(() => null);
+      }
       const responseBody =
         result && typeof result === "object" && !Array.isArray(result)
           ? (result as Partial<AssistantChatSuccess & AssistantChatError>)
           : null;
-      const responseMessage = response.ok
+      const responseMessage = responseOk
         ? responseBody?.message
         : responseBody?.error;
-      const structuredBlock = response.ok
+      const structuredBlock = responseOk
         ? parseAssistantStructuredBlock(responseBody?.structuredBlock)
         : null;
-      const leadText = response.ok
+      const leadText = responseOk
         ? parseAssistantConversationalText(responseBody?.leadText)
         : null;
-      const followUpText = response.ok
+      const followUpText = responseOk
         ? parseAssistantConversationalText(responseBody?.followUpText)
         : null;
-      const nextConversationContext = response.ok
+      const nextConversationContext = responseOk
         ? parseAssistantConversationContext(
             responseBody?.conversationContext,
           )
@@ -643,6 +675,8 @@ export function AssistantHome({
     } finally {
       requestInFlightRef.current = false;
       shouldRestoreFocusRef.current = true;
+      setLiveSteps([]);
+      setLiveText("");
       setIsPending(false);
       startStockRefresh(() => {
         router.refresh();
@@ -1660,13 +1694,17 @@ export function AssistantHome({
                       Assistente NK
                     </span>
                   </div>
-                  <div className="rounded-2xl rounded-bl-md border border-violet-200 bg-violet-50 px-4 py-3 text-sm font-semibold text-violet-900 shadow-sm">
-                    {isPending
-                      ? isAnalyzingPhoto
-                        ? "Analisando Pedido..."
-                        : "Consultando..."
-                      : "Atualizando os dados..."}
-                  </div>
+                  {isPending && !isAnalyzingPhoto && liveSteps.length > 0 ? (
+                    <AssistantLiveProgress steps={liveSteps} text={liveText} />
+                  ) : (
+                    <div className="rounded-2xl rounded-bl-md border border-violet-200 bg-violet-50 px-4 py-3 text-sm font-semibold text-violet-900 shadow-sm">
+                      {isPending
+                        ? isAnalyzingPhoto
+                          ? "Analisando Pedido..."
+                          : "Pensando..."
+                        : "Atualizando os dados..."}
+                    </div>
+                  )}
                 </section>
               ) : null}
             </div>
