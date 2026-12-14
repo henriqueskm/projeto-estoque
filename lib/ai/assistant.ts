@@ -90,6 +90,8 @@ import {
   isAssistantAgentEnabled,
   runAssistantAgent,
   type AssistantAgentProgress,
+  type AssistantAgentProposalRequest,
+  type AssistantAgentProposer,
 } from "@/lib/ai/assistant-agent";
 import { isOpenAnalysisQuestion } from "@/lib/ai/assistant-agent-routing";
 import {
@@ -141,6 +143,10 @@ export type AssistantQuestionDependencies = Partial<{
   // Live steps and streamed answer text for the chat route.
   agentProgress: (progress: AssistantAgentProgress) => void;
   agentTextDelta: (text: string) => void;
+  agentProposalBuilder: (
+    request: AssistantAgentProposalRequest,
+    context: { userId: string; profileName: string | null },
+  ) => Promise<AssistantChatSuccess>;
   itemLookupReader: typeof consultAssistantItem;
   inventorySummaryReader: typeof consultAssistantInventoryItemSummary;
   inventoryMultiSummaryReader: typeof consultAssistantInventoryMultiItemSummary;
@@ -497,6 +503,8 @@ function mapProviderError(error: unknown): AssistantServiceError {
 type AgentAnswerInput = {
   message: string;
   firstName: string | null;
+  userId: string;
+  profileName: string | null;
   recentConversation: AssistantRecentConversationMessage[];
   dependencies: AssistantQuestionDependencies;
 };
@@ -516,15 +524,74 @@ function isAgentAvailable(dependencies: AssistantQuestionDependencies) {
 
 // Read-only agent: it can consult stock, monthly movement, history and orders,
 // but never changes data. Answers carry no structured context of their own.
+// The agent asks for a preview; the same backend preview builders used by the
+// deterministic flow resolve codes, sign the proposal and build the card.
+export async function buildAssistantAgentProposal(
+  request: AssistantAgentProposalRequest,
+  context: { userId: string; profileName: string | null },
+): Promise<AssistantChatSuccess> {
+  const lines = request.lines.map((line) => ({
+    quantity: line.quantity,
+    targetQuery: line.code,
+    requestedIdentity: line.target,
+    requiresIdentityChoice: requiresManualStockIdentityChoice(line.code, line.target),
+  }));
+  const [first] = lines;
+  switch (request.kind) {
+    case "OUTBOUND": {
+      // Same rules as the semantic route: a servo model alone means the item.
+      const outputLines = lines.map((line) => {
+        const requestedIdentity = line.requestedIdentity === null && extractServoModelCandidate(line.targetQuery)
+          ? "ITEM" as const : line.requestedIdentity;
+        return { ...line, requestedIdentity,
+          requiresIdentityChoice: requiresManualStockIdentityChoice(line.targetQuery, requestedIdentity) };
+      });
+      if (outputLines.length === 1 && outputLines[0].requiresIdentityChoice) {
+        return createManualStockOutputAmbiguity(outputLines[0].quantity, outputLines[0].targetQuery);
+      }
+      return outputLines.length === 1
+        ? createAssistantManualStockOutputPreview(outputLines[0], context)
+        : createAssistantManualStockOutputBatchPreview(outputLines, context);
+    }
+    case "INBOUND":
+      if (lines.length === 1 && first.requiresIdentityChoice) {
+        return createManualStockEntryAmbiguity(first.quantity, first.targetQuery);
+      }
+      return lines.length === 1
+        ? createAssistantManualStockEntryPreview(first, context)
+        : createAssistantManualStockEntryBatchPreview(lines, context);
+    case "ASSEMBLY":
+      return createAssistantConfigurationAssemblyPreview({ quantity: first.quantity, targetQuery: first.targetQuery }, context);
+    case "DISASSEMBLY":
+      return createAssistantConfigurationDisassemblyPreview({ quantity: first.quantity, targetQuery: first.targetQuery }, context);
+  }
+}
+
+// Error result cards (code not found, unavailable...) go back to the agent so it
+// can fix the code; previews and clarification cards go to the user.
+function isFailedProposal(answer: AssistantChatSuccess) {
+  const block = answer.structuredBlock as { kind?: unknown; outcome?: unknown } | undefined;
+  return typeof block?.kind === "string" && block.kind.endsWith("_result") && block.outcome === "error";
+}
+
 async function answerWithAgent(input: AgentAnswerInput): Promise<AssistantChatSuccess> {
+  const buildProposal = input.dependencies.agentProposalBuilder ?? buildAssistantAgentProposal;
+  const proposer: AssistantAgentProposer<AssistantChatSuccess> = async (request) => {
+    const answer = await buildProposal(request, { userId: input.userId, profileName: input.profileName });
+    return isFailedProposal(answer)
+      ? { ok: false, erro: answer.message }
+      : { ok: true, proposal: answer, message: answer.message };
+  };
   try {
-    const { message } = await (input.dependencies.agentRunner ?? runAssistantAgent)({
+    const { message, proposal } = await (input.dependencies.agentRunner ?? runAssistantAgent<AssistantChatSuccess>)({
+      proposer,
       message: input.message,
       recentConversation: input.recentConversation,
       firstName: input.firstName,
       onProgress: input.dependencies.agentProgress,
       onTextDelta: input.dependencies.agentTextDelta,
     });
+    if (proposal) return proposal;
     return {
       message,
       contextItemQuery: null,
@@ -1459,7 +1526,7 @@ export async function answerAssistantQuestion(
     isAgentAvailable(dependencies) &&
     isOpenAnalysisQuestion(message)
   ) {
-    return answerWithAgent({ message, firstName, recentConversation, dependencies });
+    return answerWithAgent({ message, firstName, recentConversation, dependencies, userId, profileName });
   }
 
   if (statisticsRoute.kind === "QUERY") {
@@ -1834,16 +1901,21 @@ export async function answerAssistantQuestion(
     if (semanticResult.intent === "CLARIFY") {
       const clarification = semanticClarificationMessage(semanticResult.reason);
       if (clarification) {
-        return {
-          message: clarification,
-          contextSupplierOrderId: null,
-          contextSupplierOrderCatalogCode: null,
-        };
+        // The agent reads the conversation ("dá entrada nesses que você
+        // listou") and may prepare a preview or ask a better question.
+        return answerWithAgentOrClarify(
+          { message, firstName, recentConversation, dependencies, userId, profileName },
+          () => ({
+            message: clarification,
+            contextSupplierOrderId: null,
+            contextSupplierOrderCatalogCode: null,
+          }),
+        );
       }
     }
 
     if (semanticResult.intent === "ANALYSIS" && isAgentAvailable(dependencies)) {
-      return answerWithAgent({ message, firstName, recentConversation, dependencies });
+      return answerWithAgent({ message, firstName, recentConversation, dependencies, userId, profileName });
     }
 
     if (semanticResult.intent === "CHAT") {
@@ -2231,7 +2303,7 @@ export async function answerAssistantQuestion(
   }
 
   if (clarificationRoute?.kind === "GENERIC") {
-    return answerWithAgentOrClarify({ message, firstName, recentConversation, dependencies }, () => {
+    return answerWithAgentOrClarify({ message, firstName, recentConversation, dependencies, userId, profileName }, () => {
     const block = createGenericClarificationBlock();
 
     return {
@@ -2310,7 +2382,7 @@ export async function answerAssistantQuestion(
   }
 
   if (intent === "AMBIGUOUS") {
-    return answerWithAgentOrClarify({ message, firstName, recentConversation, dependencies }, () => {
+    return answerWithAgentOrClarify({ message, firstName, recentConversation, dependencies, userId, profileName }, () => {
     const block = createGenericClarificationBlock();
 
     return {
@@ -2391,7 +2463,7 @@ export async function answerAssistantQuestion(
   const query = resolveItemQuery(message, lastItemQuery);
 
   if (!query) {
-    return answerWithAgentOrClarify({ message, firstName, recentConversation, dependencies }, () => {
+    return answerWithAgentOrClarify({ message, firstName, recentConversation, dependencies, userId, profileName }, () => {
     const block = createGenericClarificationBlock();
 
     return {
