@@ -36,6 +36,10 @@ import { PwaInstallPrompt } from "@/components/pwa-install-prompt";
 import { PushNotificationPrompt } from "@/components/push-notification-prompt";
 import { useAuthenticatedProfile } from "@/components/authenticated-profile-provider";
 import {
+  pullToStartOverThreshold,
+  usePullToStartOver,
+} from "@/components/use-pull-to-start-over";
+import {
   AssistantPhotoPreparationError,
   prepareSupplierOrderPhoto,
 } from "@/lib/assistant-photo-upload";
@@ -223,6 +227,16 @@ export function AssistantHome({
     ? (profile.displayName.split(/\s+/).filter(Boolean)[0] ?? null)
     : null;
   const isInteractionLocked = isPending || isRefreshingStock || isVoiceBusy;
+  // Phones: pulling down at the top starts over, like the "Nova conversa" button.
+  const pullDistance = usePullToStartOver(conversationRef, {
+    enabled:
+      isHydrated &&
+      !isInteractionLocked &&
+      !isNewConversationDialogOpen &&
+      !isCameraCaptureOpen,
+    onTrigger: startOverFromPull,
+  });
+  const isPullReady = pullDistance >= pullToStartOverThreshold;
   const isComposerLocked = !isHydrated || isInteractionLocked;
   const hasOperationalConfirmation = Boolean(
     confirmingPickupMessageId ||
@@ -1309,6 +1323,20 @@ export function AssistantHome({
     window.requestAnimationFrame(() => textareaRef.current?.focus());
   }
 
+  function startOverFromPull() {
+    if (!isHydrated || isInteractionLocked) {
+      return;
+    }
+
+    // The pull itself is the confirmation; no keyboard pops up afterwards.
+    setIsAttachmentMenuOpen(false);
+    setFeedback(null);
+    setAttachment(null);
+    restoredConversationRef.current = null;
+    resetConversation();
+    router.refresh();
+  }
+
   function handleInternalNavigation(
     event: ReactMouseEvent<HTMLElement>,
   ) {
@@ -1352,6 +1380,30 @@ export function AssistantHome({
               size="sm"
               className="max-w-full justify-center"
             />
+          </div>
+        </div>
+      ) : null}
+
+      {pullDistance > 0 ? (
+        <div
+          aria-hidden="true"
+          style={{
+            transform: `translateY(${pullDistance - 32}px)`,
+            opacity: Math.min(1, pullDistance / 40),
+          }}
+          className="pointer-events-none absolute inset-x-0 top-[calc(max(0.5rem,env(safe-area-inset-top))+3.5rem)] z-30 flex justify-center px-4"
+        >
+          <div
+            className={`flex items-center gap-2 rounded-full border bg-surface px-4 py-2 text-base font-bold shadow-[0_10px_28px_-18px_rgba(23,29,33,0.75)] ${
+              isPullReady
+                ? "border-brand-gold-dark text-text-primary"
+                : "border-border-neutral text-text-muted"
+            }`}
+          >
+            <ComposeIcon className="size-5 shrink-0" />
+            {isPullReady
+              ? "Solte para começar nova conversa"
+              : "Puxe para começar nova conversa"}
           </div>
         </div>
       ) : null}
