@@ -11,7 +11,10 @@ import { fixtureUserId, fixtureOrders, partialOrder, readyOrder, historyOrder, e
 const read = path => readFileSync(new URL(`../${path}`, import.meta.url), "utf8").replaceAll("\r\n", "\n");
 const source = read("components/safisa-portal.tsx"), shell = read("components/safisa-portal-dialog.tsx");
 const base = "90581f55ed3ac5a7b84b49c4be5ec3dba27e95ca";
-const baseline = path => execFileSync("git", ["show", `${base}:${path}`], { encoding: "utf8" }).replaceAll("\r\n", "\n");
+// Last reviewed state of the Safisa server contracts. Move it forward only in a
+// PR that changes those contracts on purpose (e.g. PR #109 login errors).
+const contractsBase = "df44af7cdb0f8349404ad598f11490098019fbb2";
+const baseline = (path, commit = base) => execFileSync("git", ["show", `${commit}:${path}`], { encoding: "utf8" }).replaceAll("\r\n", "\n");
 const render = (selectedOrder = null, activeOrders = fixtureOrders.filter(order => !order.isReadOnly).map(asSummary)) => renderToStaticMarkup(createElement(SafisaPortal, {
   userId: fixtureUserId, displayName: "Operador de teste", activeOrders,
   completedOrders: [asSummary(historyOrder)], selectedOrder,
@@ -103,7 +106,8 @@ test("all Safisa server contracts, notifications, migrations and internal NK act
     "lib/firebase-push-client.ts", "public/sw.js", "app/(authenticated)/pedidos/actions.ts",
     "supabase/migrations/20261006104415_safisa_item_ready_push_notifications.sql",
   ];
-  for (const path of paths) assert.equal(read(path), baseline(path), path);
-  const sqlDiff = execFileSync("git", ["diff", base, "--", "supabase/migrations"], { encoding: "utf8" });
+  for (const path of paths) assert.equal(read(path), baseline(path, contractsBase), path);
+  // Existing migrations must stay byte-identical; new forward migrations are allowed.
+  const sqlDiff = execFileSync("git", ["diff", "--diff-filter=DMR", contractsBase, "--", "supabase/migrations"], { encoding: "utf8" });
   assert.equal(sqlDiff, "");
 });

@@ -643,7 +643,9 @@ test("Home streams Attention without blocking the Assistant shell", () => {
   const page = read("app/(authenticated)/page.tsx");
   const home = read("components/assistant-home.tsx");
 
-  assert.match(page, /const attentionPromise = loadAssistantAttention\(\)/);
+  // Attention loads after the navigation connection, without awaiting it in the page.
+  assert.match(page, /await connection\(\);\s*return loadAssistantAttention\(\);/);
+  assert.match(page, /const attentionPromise = loadAttentionOnNavigation\(\)/);
   assert.doesNotMatch(page, /await loadAssistantAttention\(\)/);
   assert.match(page, /attentionPromise=\{attentionPromise\}/);
   assert.match(

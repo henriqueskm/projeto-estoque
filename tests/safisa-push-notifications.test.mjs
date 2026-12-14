@@ -170,8 +170,9 @@ test("database contract isolates subscriptions and creates one transactional FUL
 
 test("migration forward-only torna disable idempotente sem alterar a migration histórica", () => {
   assert.equal(
-    createHash("sha256").update(migration).digest("hex"),
-    "daee1604ad41fdc0a9b8f045ff399f84a38043c4ad8904bb631028ce76ae167b",
+    // Hash of the LF content as stored in git, so it matches on Windows and Linux.
+    createHash("sha256").update(migration.replaceAll("\r\n", "\n")).digest("hex"),
+    "87393fc3cedf842e3f86c642707009898c44a3aac616815e6866b1e07b27761b",
   );
   assert.equal(
     (idempotentDisableMigration.match(/create or replace function/gi) ?? []).length,

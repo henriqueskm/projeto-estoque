@@ -7,6 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
+    "test": "node scripts/run-tests.mjs",
     "test:safisa-portal": "node --experimental-strip-types --test tests/safisa-portal.test.mjs",
     "test:safisa-idempotency": "node --experimental-strip-types --test tests/safisa-idempotent-retry.test.mjs",
     "test:safisa-pickup-alerts": "node --experimental-strip-types --test tests/safisa-pickup-alerts.test.mjs",
