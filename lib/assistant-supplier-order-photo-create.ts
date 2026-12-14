@@ -110,8 +110,8 @@ function resolveCanonicalLines(
     if (!Number.isSafeInteger(quantity) || quantity > 2_147_483_647) return "INVALID_QUANTITY" as const;
     consolidated.set(identity, { ...resolved, quantity });
   }
-  return [...consolidated.values()].sort((left, right) =>
-    canonicalIdentity(left).localeCompare(canonicalIdentity(right), "en"));
+  // Keep the photo order: a repeated code stays where it first appeared.
+  return [...consolidated.values()];
 }
 
 export async function prepareSupplierOrderPhotoCreate(
