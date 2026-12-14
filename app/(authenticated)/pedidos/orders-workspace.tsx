@@ -3986,6 +3986,49 @@ function AsyncOrderDialog({
   );
 }
 
+// Small confirmation at the top: never covers the order list, hides itself.
+const orderFeedbackDurationMs = 6000;
+
+function OrderFeedbackToast({
+  message,
+  onClose,
+}: {
+  message: string;
+  onClose: () => void;
+}) {
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  useEffect(() => {
+    const timeout = window.setTimeout(
+      () => onCloseRef.current(),
+      orderFeedbackDurationMs,
+    );
+    return () => window.clearTimeout(timeout);
+  }, [message]);
+
+  return (
+    <div
+      role="status"
+      className="fixed top-[calc(max(0.5rem,env(safe-area-inset-top))+3.75rem)] right-3 left-3 z-[120] mx-auto flex max-w-sm items-center gap-2 rounded-full border border-emerald-300 bg-emerald-50 py-1.5 pr-1.5 pl-3 text-sm font-semibold text-emerald-950 shadow-lg lg:top-auto lg:right-5 lg:bottom-[calc(1rem+env(safe-area-inset-bottom))] lg:left-auto lg:max-w-md lg:rounded-xl lg:py-3 lg:pl-4"
+    >
+      <CheckIcon aria-hidden="true" className="size-4 shrink-0 text-emerald-700" />
+      <span className="line-clamp-2 min-w-0 flex-1 leading-5">{message}</span>
+      <button
+        type="button"
+        aria-label="Fechar confirmação"
+        onClick={onClose}
+        className="nk-focus flex size-9 shrink-0 items-center justify-center rounded-full text-emerald-900 hover:bg-emerald-100"
+      >
+        <CloseIcon className="size-4" />
+      </button>
+    </div>
+  );
+}
+
 function OrderDetailPendingPanel({
   error,
   onClose,
@@ -4651,20 +4694,10 @@ function ActiveSupplierOrdersWorkspace({
       ) : null}
 
       {feedback ? (
-        <div
-          role="status"
-          className="fixed right-3 bottom-[calc(1rem+env(safe-area-inset-bottom))] left-3 z-[120] mx-auto flex max-w-md items-start justify-between gap-3 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-950 shadow-xl lg:right-5 lg:left-auto"
-        >
-          <span>{feedback}</span>
-          <button
-            type="button"
-            aria-label="Fechar confirmação"
-            onClick={() => setFeedback(null)}
-            className="nk-focus shrink-0 rounded px-1 font-black"
-          >
-            ×
-          </button>
-        </div>
+        <OrderFeedbackToast
+          message={feedback}
+          onClose={() => setFeedback(null)}
+        />
       ) : null}
     </>
   );
@@ -5110,20 +5143,10 @@ function HistorySupplierOrdersWorkspace({
       ) : null}
 
       {feedback ? (
-        <div
-          role="status"
-          className="fixed right-3 bottom-[calc(1rem+env(safe-area-inset-bottom))] left-3 z-[120] mx-auto flex max-w-md items-start justify-between gap-3 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-950 shadow-xl lg:right-5 lg:left-auto"
-        >
-          <span>{feedback}</span>
-          <button
-            type="button"
-            aria-label="Fechar confirmação"
-            onClick={() => setFeedback(null)}
-            className="nk-focus shrink-0 rounded px-1 font-black"
-          >
-            ×
-          </button>
-        </div>
+        <OrderFeedbackToast
+          message={feedback}
+          onClose={() => setFeedback(null)}
+        />
       ) : null}
     </div>
   );

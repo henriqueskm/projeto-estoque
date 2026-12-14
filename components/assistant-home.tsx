@@ -35,6 +35,11 @@ import { BrandMark } from "@/components/brand-mark";
 import { PwaInstallPrompt } from "@/components/pwa-install-prompt";
 import { PushNotificationPrompt } from "@/components/push-notification-prompt";
 import { useAuthenticatedProfile } from "@/components/authenticated-profile-provider";
+import { PullIndicator } from "@/components/pull-indicator";
+import {
+  pullToStartOverThreshold,
+  usePullToStartOver,
+} from "@/components/use-pull-to-start-over";
 import {
   AssistantPhotoPreparationError,
   prepareSupplierOrderPhoto,
@@ -223,6 +228,16 @@ export function AssistantHome({
     ? (profile.displayName.split(/\s+/).filter(Boolean)[0] ?? null)
     : null;
   const isInteractionLocked = isPending || isRefreshingStock || isVoiceBusy;
+  // Phones: pulling down at the top starts over, like the "Nova conversa" button.
+  const pullDistance = usePullToStartOver(conversationRef, {
+    enabled:
+      isHydrated &&
+      !isInteractionLocked &&
+      !isNewConversationDialogOpen &&
+      !isCameraCaptureOpen,
+    onTrigger: startOverFromPull,
+  });
+  const isPullReady = pullDistance >= pullToStartOverThreshold;
   const isComposerLocked = !isHydrated || isInteractionLocked;
   const hasOperationalConfirmation = Boolean(
     confirmingPickupMessageId ||
@@ -1309,6 +1324,20 @@ export function AssistantHome({
     window.requestAnimationFrame(() => textareaRef.current?.focus());
   }
 
+  function startOverFromPull() {
+    if (!isHydrated || isInteractionLocked) {
+      return;
+    }
+
+    // The pull itself is the confirmation; no keyboard pops up afterwards.
+    setIsAttachmentMenuOpen(false);
+    setFeedback(null);
+    setAttachment(null);
+    restoredConversationRef.current = null;
+    resetConversation();
+    router.refresh();
+  }
+
   function handleInternalNavigation(
     event: ReactMouseEvent<HTMLElement>,
   ) {
@@ -1354,6 +1383,22 @@ export function AssistantHome({
             />
           </div>
         </div>
+      ) : null}
+
+      {pullDistance > 0 ? (
+        <PullIndicator
+          distance={pullDistance}
+          progress={pullDistance / pullToStartOverThreshold}
+          isReady={isPullReady}
+          rotateIcon={false}
+          icon={<ComposeIcon className="size-4" />}
+          label={
+            isPullReady
+              ? "Solte para começar nova conversa"
+              : "Puxe para começar nova conversa"
+          }
+          className="absolute top-[calc(max(0.5rem,env(safe-area-inset-top))+3.5rem)]"
+        />
       ) : null}
 
       <section
