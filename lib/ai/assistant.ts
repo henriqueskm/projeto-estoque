@@ -136,6 +136,8 @@ import {
   normalizeServoModel,
 } from "@/lib/servo-model-search";
 
+const servoModelNotFoundMessage = "Não encontrei esse modelo de servo no catálogo atual.";
+
 export type AssistantQuestionDependencies = Partial<{
   semanticRouter: typeof routeAssistantMessageSemantically;
   agentRunner: typeof runAssistantAgent;
@@ -1069,7 +1071,7 @@ function answerServoModelInventoryAction(
   if (!block) {
     return {
       message:
-        "Não encontrei esse modelo de servo no catálogo atual.",
+        servoModelNotFoundMessage,
       contextItemQuery: null,
       contextSupplierOrderId: null,
       contextSupplierOrderCatalogCode: null,
@@ -1124,7 +1126,7 @@ function answerServoModelMountedConfigurations(
 ): AssistantChatSuccess {
   if (!block) {
     return {
-      message: "Não encontrei esse modelo de servo no catálogo atual.",
+      message: servoModelNotFoundMessage,
       contextItemQuery: null,
       contextItemReferenceKind: null,
       contextSupplierOrderId: null,
@@ -1161,7 +1163,7 @@ function answerServoModelInventoryQuantity(
 ): AssistantChatSuccess {
   if (!block) {
     return {
-      message: "Não encontrei esse modelo de servo no catálogo atual.",
+      message: servoModelNotFoundMessage,
       contextItemQuery: null,
       contextItemReferenceKind: null,
       contextSupplierOrderId: null,
@@ -1211,7 +1213,7 @@ function answerServoModelKitSplit(
 ): AssistantChatSuccess {
   if (!block) {
     return {
-      message: "Não encontrei esse modelo de servo no catálogo atual.",
+      message: servoModelNotFoundMessage,
       contextItemQuery: null,
       contextItemReferenceKind: null,
       contextSupplierOrderId: null,
@@ -1435,7 +1437,32 @@ async function answerSemanticQuery(
   return null;
 }
 
+// A quick lookup that found nothing ("MC 040 sem kit", "mc040", a typo)
+// is retried by the agent, which searches codes and models loosely.
+function isNotFoundLookup(answer: AssistantChatSuccess) {
+  const block = answer.structuredBlock as
+    | { kind?: unknown; status?: unknown; entries?: Array<{ status?: unknown }> }
+    | undefined;
+  if (!block) return answer.message === servoModelNotFoundMessage;
+  if ((block.kind === "inventory_item_summary" || block.kind === "catalog_media") && block.status === "NOT_FOUND") return true;
+  return block.kind === "inventory_multi_item_summary" &&
+    Array.isArray(block.entries) && block.entries.some((entry) => entry?.status === "NOT_FOUND");
+}
+
 export async function answerAssistantQuestion(
+  ...args: Parameters<typeof answerAssistantQuestionRouted>
+): Promise<AssistantChatSuccess> {
+  const answer = await answerAssistantQuestionRouted(...args);
+  const [message, , , , firstName, userId, profileName, , , , , , , recentConversation, , dependencies = {}] = args;
+  if (!isNotFoundLookup(answer) || !isAgentAvailable(dependencies)) return answer;
+  try {
+    return await answerWithAgent({ message, firstName, recentConversation, dependencies, userId, profileName });
+  } catch {
+    return answer;
+  }
+}
+
+async function answerAssistantQuestionRouted(
   message: string,
   lastItemQuery: string | null,
   lastSupplierOrderId: string | null,

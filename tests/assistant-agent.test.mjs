@@ -6,6 +6,7 @@ import {
   aggregateMonthlyMovement,
   buildAgentMonthlyTargets,
   buildAgentStockRows,
+  compactAgentSearch,
   filterAgentStockRows,
   prevalidateAgentFreeQuery,
   saoPauloMonthKey,
@@ -579,4 +580,48 @@ test("Assistente: CLARIFY volta à pergunta antiga se o agente falhar", async ()
     agentRunner: async () => { throw new Error("falhou"); },
   });
   assert.equal(answer.message, "Qual código ou modelo você deseja usar?");
+});
+
+test("busca do agente ignora espaços, hífens e zeros à esquerda", () => {
+  const rows = buildAgentStockRows(inventory);
+  for (const texto of ["MBF 025", "mbf025", "mbf 25", "MBF-25"]) {
+    const found = filterAgentStockRows(rows, { texto, tipo: null, situacao: "TODOS", limite: 50 });
+    assert.deepEqual(found.itens.map((row) => row.codigo).sort(), ["2", "2A"], texto);
+  }
+  assert.equal(compactAgentSearch("KT-18"), "kt18");
+  assert.equal(compactAgentSearch("Cód. 10"), "cod10", "número sozinho mantém o zero");
+});
+
+test("consulta rápida sem resultado é refeita pelo agente (ex.: \"quantos MC 040 sem kit tenho\")", async () => {
+  const notFound = {
+    message: "Não encontrei o código “MC 040 SEM KIT” no catálogo.",
+    structuredBlock: { kind: "inventory_item_summary", status: "NOT_FOUND", results: [] },
+  };
+  const agentMessages = [];
+  const answer = await ask("quantos MC 040 sem kit tenho", {
+    agentEnabled: true,
+    semanticRouter: async () => ({ status: "ROUTED", result: { intent: "QUERY", query: { kind: "ITEM_STOCK", queryCode: "MC 040 SEM KIT" } }, model: "fake" }),
+    inventorySummaryReader: async () => notFound,
+    inventoryMultiSummaryReader: async () => notFound,
+    servoModelInventoryReader: async () => null,
+    itemLookupReader: async () => notFound,
+    agentRunner: async (input) => { agentMessages.push(input.message); return { message: "Você tem **6** MC-040 sem kit.", toolsUsed: ["consultar_estoque"] }; },
+  });
+  assert.equal(answer.message, "Você tem **6** MC-040 sem kit.");
+  assert.deepEqual(agentMessages, ["quantos MC 040 sem kit tenho"]);
+});
+
+test("se o agente falhar ou estiver desligado, o \"não encontrado\" original continua", async () => {
+  const notFound = { message: "Não encontrei.", structuredBlock: { kind: "inventory_multi_item_summary", entries: [{ status: "FOUND" }, { status: "NOT_FOUND" }] } };
+  const deps = {
+    semanticRouter: async () => ({ status: "ROUTED", result: { intent: "QUERY", query: { kind: "ITEM_STOCK", queryCode: "XYZ" } }, model: "fake" }),
+    inventorySummaryReader: async () => notFound, inventoryMultiSummaryReader: async () => notFound,
+    servoModelInventoryReader: async () => null, itemLookupReader: async () => notFound,
+  };
+  let calls = 0;
+  const failed = await ask("quantos MC 040 sem kit tenho", { ...deps, agentEnabled: true, agentRunner: async () => { calls += 1; throw new Error("x"); } });
+  const off = await ask("quantos MC 040 sem kit tenho", { ...deps, agentEnabled: false, agentRunner: async () => { calls += 10; return { message: "não", toolsUsed: [] }; } });
+  assert.equal(failed.message, "Não encontrei esse modelo de servo no catálogo atual.");
+  assert.equal(off.message, "Não encontrei esse modelo de servo no catálogo atual.");
+  assert.ok(calls <= 1);
 });

@@ -25,9 +25,20 @@ export function normalizeAgentSearch(value: string) {
   return value.normalize("NFD").replace(/[̀-ͯ]/g, "").toLocaleLowerCase("pt-BR").trim();
 }
 
+// Also drops leading zeros of a number after letters: "mbf025" → "mbf25".
+export function compactAgentSearch(value: string) {
+  return normalizeAgentSearch(value).replace(/[^a-z0-9]/g, "").replace(/([a-z])0+(?=\d)/g, "$1");
+}
+
+// "MC 040", "mc040" and "MC-040" all match: spaces and punctuation are ignored.
 function matchesSearch(search: string, values: Array<string | null | undefined>) {
   if (!search) return true;
-  return values.some((value) => value && normalizeAgentSearch(value).includes(search));
+  const compact = compactAgentSearch(search);
+  return values.some((value) => {
+    if (!value) return false;
+    const normalized = normalizeAgentSearch(value);
+    return normalized.includes(search) || (compact.length > 0 && compactAgentSearch(normalized).includes(compact));
+  });
 }
 
 const stateLabels: Record<string, string> = {
