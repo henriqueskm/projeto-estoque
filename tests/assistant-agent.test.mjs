@@ -1,0 +1,314 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  aggregateMonthlyMovement,
+  buildAgentMonthlyTargets,
+  buildAgentStockRows,
+  filterAgentStockRows,
+  saoPauloMonthKey,
+  saoPauloMonthStartIso,
+} from "../lib/assistant-agent-data.ts";
+import {
+  AssistantAgentError,
+  assistantAgentTools,
+  buildAssistantAgentInstructions,
+  defaultAssistantAgentModel,
+  resolveAssistantAgentModel,
+  runAssistantAgent,
+} from "../lib/ai/assistant-agent.ts";
+import { isOpenAnalysisQuestion } from "../lib/ai/assistant-agent-routing.ts";
+import { parseAssistantSemanticResult, semanticRouterSchema } from "../lib/ai/assistant-semantic-router.ts";
+import { answerAssistantQuestion } from "../lib/ai/assistant.ts";
+
+const inventory = {
+  summary: {},
+  physicalCatalogCount: 3,
+  configurationCatalogCount: 1,
+  physicalItems: [
+    { id: "servo-1", code: "2", description: "SERVO MBF-025", itemType: "SERVO", typeLabel: "Servo", model: "MBF-025",
+      minimumStock: 4, looseQuantity: 3, mountedQuantity: 5, totalQuantity: 8, state: "LOW", compatibleKitImages: [] },
+    { id: "kit-1", code: "KT-18", description: "KIT INSTALAÇÃO 18", itemType: "INSTALLATION_KIT", typeLabel: "Kit de instalação", model: null,
+      minimumStock: 2, looseQuantity: 6, mountedQuantity: 5, totalQuantity: 11, state: "AVAILABLE", compatibleKitImages: [] },
+    { id: "rep-1", code: "R-9", description: "REPARO X", itemType: "REPAIR_KIT", typeLabel: "Kit de reparo", model: null,
+      minimumStock: 3, looseQuantity: 0, mountedQuantity: 0, totalQuantity: 0, state: "ZERO", compatibleKitImages: [] },
+  ],
+  configurations: [{
+    id: "cfg-1", codes: ["2A", "2D"], aliases: [], description: "SERVO MBF-025 + KT-18", hasImage: false, isActive: true,
+    servo: { id: "servo-1", code: "2", description: "SERVO MBF-025", model: "MBF-025", isActive: true, looseQuantity: 3 },
+    installationKit: { id: "kit-1", code: "KT-18", description: "KIT", isActive: true, looseQuantity: 6 },
+    assembledQuantity: 5, minimumStock: 10, state: "LOW", hasAliases: true,
+  }],
+  bundles: [],
+};
+
+test("estoque do agente mostra saldo, mínimo e situação, com filtros por texto, tipo e situação", () => {
+  const rows = buildAgentStockRows(inventory);
+  const all = filterAgentStockRows(rows, { texto: null, tipo: null, situacao: "TODOS", limite: 50 });
+  assert.equal(all.total_encontrado, 4);
+  const box = all.itens.find((row) => row.codigo === "2A");
+  assert.deepEqual([box.outros_codigos, box.estoque, box.minimo], [["2D"], 5, 10]);
+  assert.match(box.detalhe, /Servo 2 \+ Kit KT-18/);
+
+  const byModel = filterAgentStockRows(rows, { texto: "mbf 025".replace(" ", "-"), tipo: null, situacao: "TODOS", limite: 50 });
+  assert.deepEqual(byModel.itens.map((row) => row.codigo).sort(), ["2", "2A"]);
+  const low = filterAgentStockRows(rows, { texto: null, tipo: null, situacao: "BAIXO_OU_ZERADO", limite: 50 });
+  assert.deepEqual(low.itens.map((row) => row.codigo).sort(), ["2", "2A", "R-9"]);
+  const zero = filterAgentStockRows(rows, { texto: null, tipo: "REPAIR_KIT", situacao: "ZERADO", limite: 1 });
+  assert.deepEqual([zero.total_encontrado, zero.itens[0].codigo], [1, "R-9"]);
+});
+
+test("meses em São Paulo: virada do mês usa o fuso de -03:00", () => {
+  assert.equal(saoPauloMonthKey(new Date("2026-12-01T02:59:00Z")), "2026-11");
+  assert.equal(saoPauloMonthKey(new Date("2026-12-01T03:00:00Z")), "2026-12");
+  assert.equal(saoPauloMonthStartIso("2026-09"), "2026-09-01T03:00:00.000Z");
+});
+
+test("saída mensal: média só de meses completos, sem reversões e sem montagem", () => {
+  const now = new Date("2026-12-14T15:00:00Z");
+  const batch = (id, movementType, occurredAt, reversedBatchId = null) => ({ id, movementType, occurredAt, reversedBatchId });
+  const result = aggregateMonthlyMovement({
+    direction: "OUTBOUND",
+    months: 3,
+    now,
+    batches: [
+      batch("b-sep", "OUTBOUND", "2026-09-10T12:00:00Z"),
+      batch("b-oct", "OUTBOUND", "2026-10-05T12:00:00Z"),
+      batch("b-nov", "OUTBOUND", "2026-11-20T12:00:00Z"),
+      batch("b-nov-reverted", "OUTBOUND", "2026-11-21T12:00:00Z"),
+      batch("rev", "REVERSAL", "2026-11-22T12:00:00Z", "b-nov-reverted"),
+      batch("b-dec", "OUTBOUND", "2026-12-02T12:00:00Z"),
+      batch("b-aug-too-old", "OUTBOUND", "2026-08-30T12:00:00Z"),
+      batch("assembly", "ASSEMBLY", "2026-11-01T12:00:00Z"),
+    ],
+    lines: [
+      { batchId: "b-sep", target: { kind: "CONFIGURATION", id: "cfg-1" }, quantity: 3 },
+      { batchId: "b-oct", target: { kind: "CONFIGURATION", id: "cfg-1" }, quantity: 6 },
+      { batchId: "b-nov", target: { kind: "CONFIGURATION", id: "cfg-1" }, quantity: 3 },
+      { batchId: "b-nov-reverted", target: { kind: "CONFIGURATION", id: "cfg-1" }, quantity: 50 },
+      { batchId: "b-dec", target: { kind: "CONFIGURATION", id: "cfg-1" }, quantity: 2 },
+      { batchId: "b-aug-too-old", target: { kind: "CONFIGURATION", id: "cfg-1" }, quantity: 99 },
+      { batchId: "assembly", target: { kind: "ITEM", id: "servo-1" }, quantity: 7 },
+      { batchId: "b-nov", target: { kind: "ITEM", id: "rep-1" }, quantity: 1 },
+    ],
+    targets: buildAgentMonthlyTargets(inventory),
+    texto: null,
+    limite: 10,
+  });
+
+  assert.deepEqual(result.meses_completos, ["2026-09", "2026-10", "2026-11"]);
+  assert.equal(result.mes_atual_parcial, "2026-12");
+  const box = result.itens[0];
+  assert.equal(box.codigo, "2A");
+  assert.deepEqual(box.por_mes, { "2026-09": 3, "2026-10": 6, "2026-11": 3, "2026-12": 2 });
+  assert.equal(box.total_meses_completos, 12);
+  assert.equal(box.media_mensal_meses_completos, 4);
+  assert.equal(box.mes_atual_parcial, 2);
+  assert.deepEqual([box.estoque_atual, box.minimo], [5, 10]);
+  assert.equal(result.itens.some((row) => row.codigo === "2"), false, "montagem nunca conta como saída");
+  assert.deepEqual(result.total_por_mes, { "2026-09": 3, "2026-10": 6, "2026-11": 4, "2026-12": 2 });
+  assert.equal("target" in box, false);
+
+  const filtered = aggregateMonthlyMovement({ ...{
+    direction: "OUTBOUND", months: 3, now, batches: [batch("b-nov", "OUTBOUND", "2026-11-20T12:00:00Z")],
+    lines: [
+      { batchId: "b-nov", target: { kind: "CONFIGURATION", id: "cfg-1" }, quantity: 3 },
+      { batchId: "b-nov", target: { kind: "ITEM", id: "rep-1" }, quantity: 1 },
+    ],
+    targets: buildAgentMonthlyTargets(inventory), limite: 10,
+  }, texto: "reparo" });
+  assert.deepEqual(filtered.itens.map((row) => row.codigo), ["R-9"]);
+});
+
+test("perguntas abertas sobre números vão para o agente; operações e consultas simples não", () => {
+  for (const message of [
+    "Quais mínimos você acha que eu deveria ajustar conforme o que está saindo no mês?",
+    "qual a média de saída por mês do 2A",
+    "Me dá uma média mensal das vendas",
+    "o estoque do 2A dura quantos dias?",
+    "compara as saídas desse mês com o mês passado",
+    "o que você recomenda repor primeiro?",
+  ]) assert.equal(isOpenAnalysisQuestion(message), true, message);
+  for (const message of ["Quanto tem do 2A?", "Baixa 2 do 1B", "oi", "Mostra a foto do 2A"]) {
+    assert.equal(isOpenAnalysisQuestion(message), false, message);
+  }
+});
+
+test("roteador semântico aceita ANALYSIS", () => {
+  assert.deepEqual(parseAssistantSemanticResult({ intent: "ANALYSIS" }), { intent: "ANALYSIS" });
+  assert.equal(parseAssistantSemanticResult({ intent: "ANALYSIS", extra: 1 }), null);
+  assert.ok(JSON.stringify(semanticRouterSchema).includes('"ANALYSIS"'));
+});
+
+function responsesFetcher(outputs, requests) {
+  return async (url, options) => {
+    assert.equal(url, "https://api.openai.com/v1/responses");
+    requests.push(JSON.parse(options.body));
+    const next = outputs.shift();
+    if (typeof next === "number") return new Response("{}", { status: next });
+    return new Response(JSON.stringify({ status: "completed", output: next, usage: { input_tokens: 10, output_tokens: 5 } }));
+  };
+}
+
+test("agente usa gpt-6.1-terra, consulta ferramentas e devolve a resposta final", async () => {
+  delete process.env.OPENAI_ASSISTANT_AGENT_MODEL;
+  assert.equal(resolveAssistantAgentModel(), "gpt-6.1-terra");
+  assert.equal(defaultAssistantAgentModel, "gpt-6.1-terra");
+  const requests = [];
+  const progress = [];
+  const executorCalls = [];
+  const result = await runAssistantAgent({
+    message: "Quais mínimos devo ajustar?",
+    recentConversation: [{ role: "user", content: "oi" }, { role: "assistant", content: "Olá!" }],
+    firstName: "Henrique",
+    now: new Date("2026-12-14T15:00:00Z"),
+    apiKey: "test-key",
+    onProgress: (event) => progress.push(event.label),
+    executors: {
+      consultar_estoque: async (args) => { executorCalls.push(["estoque", args]); return { itens: [{ codigo: "2A", minimo: 10 }] }; },
+      movimento_mensal: async (args) => { executorCalls.push(["mensal", args]); return { itens: [{ codigo: "2A", media_mensal_meses_completos: 4 }] }; },
+      historico_movimentacoes: async () => { throw new Error("não deveria ser chamado"); },
+      pedidos_fornecedor: async () => { throw new Error("não deveria ser chamado"); },
+    },
+    fetcher: responsesFetcher([
+      [
+        { type: "reasoning", id: "rs_1", encrypted_content: "x" },
+        { type: "function_call", call_id: "c1", name: "consultar_estoque", arguments: JSON.stringify({ texto: null, tipo: null, situacao: "TODOS", limite: 300 }) },
+        { type: "function_call", call_id: "c2", name: "movimento_mensal", arguments: JSON.stringify({ direcao: "SAIDA", meses: 3, texto: null, limite: 300 }) },
+      ],
+      [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "Sugiro baixar o mínimo do Cód. 2A de 10 para 4." }] }],
+    ], requests),
+  });
+
+  assert.equal(result.message, "Sugiro baixar o mínimo do Cód. 2A de 10 para 4.");
+  assert.deepEqual(result.toolsUsed, ["consultar_estoque", "movimento_mensal"]);
+  assert.deepEqual(progress, ["Consultando o estoque", "Calculando entradas e saídas por mês"]);
+  assert.deepEqual(executorCalls.map(([name]) => name), ["estoque", "mensal"]);
+  assert.equal(requests.length, 2);
+  const [first, second] = requests;
+  assert.equal(first.model, "gpt-6.1-terra");
+  assert.equal(first.store, false);
+  assert.deepEqual(first.tools.map((tool) => tool.name), assistantAgentTools.map((tool) => tool.name));
+  assert.ok(first.tools.every((tool) => tool.strict === true));
+  assert.deepEqual(first.input.map((entry) => entry.role), ["user", "assistant", "user"]);
+  assert.match(first.instructions, /14 de dezembro de 2026/);
+  assert.match(first.instructions, /Nunca invente/);
+  const outputs = second.input.filter((entry) => entry.type === "function_call_output");
+  assert.deepEqual(outputs.map((entry) => entry.call_id), ["c1", "c2"]);
+  assert.match(outputs[0].output, /"codigo":"2A"/);
+  assert.ok(second.input.some((entry) => entry.type === "reasoning"), "raciocínio volta para o modelo");
+});
+
+test("agente: ferramenta que falha vira mensagem para o modelo, nunca dado inventado", async () => {
+  const requests = [];
+  const result = await runAssistantAgent({
+    message: "Quem deu mais saídas?",
+    recentConversation: [],
+    firstName: null,
+    apiKey: "test-key",
+    executors: {
+      consultar_estoque: async () => ({}),
+      movimento_mensal: async () => ({}),
+      historico_movimentacoes: async () => { throw new Error("db down"); },
+      pedidos_fornecedor: async () => ({}),
+    },
+    fetcher: responsesFetcher([
+      [
+        { type: "function_call", call_id: "h1", name: "historico_movimentacoes", arguments: "{}" },
+        { type: "function_call", call_id: "x1", name: "apagar_tudo", arguments: "{}" },
+      ],
+      [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "Não consegui consultar o histórico agora." }] }],
+    ], requests),
+  });
+  assert.equal(result.message, "Não consegui consultar o histórico agora.");
+  const outputs = requests[1].input.filter((entry) => entry.type === "function_call_output");
+  assert.match(outputs[0].output, /Não foi possível consultar agora/);
+  assert.doesNotMatch(outputs[0].output, /db down/);
+  assert.match(outputs[1].output, /Ferramenta inexistente/);
+  assert.deepEqual(result.toolsUsed, ["historico_movimentacoes"]);
+});
+
+test("agente: limite de rodadas força resposta e erros do provedor viram códigos claros", async () => {
+  const requests = [];
+  const loop = [{ type: "function_call", call_id: "c", name: "consultar_estoque", arguments: "{}" }];
+  const final = [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "Resumo final." }] }];
+  const result = await runAssistantAgent({
+    message: "analisa tudo", recentConversation: [], firstName: null, apiKey: "k",
+    executors: { consultar_estoque: async () => ({}), movimento_mensal: async () => ({}), historico_movimentacoes: async () => ({}), pedidos_fornecedor: async () => ({}) },
+    fetcher: responsesFetcher([loop, loop, loop, loop, loop, final], requests),
+  });
+  assert.equal(result.message, "Resumo final.");
+  assert.equal(requests.at(-1).tool_choice, "none");
+
+  await assert.rejects(
+    runAssistantAgent({ message: "x", recentConversation: [], firstName: null, apiKey: "k", fetcher: responsesFetcher([429], []) }),
+    (error) => error instanceof AssistantAgentError && error.code === "RATE_LIMIT",
+  );
+  await assert.rejects(
+    runAssistantAgent({ message: "x", recentConversation: [], firstName: null, apiKey: "k", fetcher: responsesFetcher([404], []) }),
+    (error) => error instanceof AssistantAgentError && error.code === "CONFIGURATION",
+  );
+});
+
+test("instruções do agente: só leitura, sem inventar números e sem detalhes internos", () => {
+  const instructions = buildAssistantAgentInstructions(new Date("2026-12-14T15:00:00Z"), null);
+  assert.match(instructions, /não altera o estoque/i);
+  assert.match(instructions, /Montagem e desmontagem são internas/);
+  assert.match(instructions, /Não mencione ferramentas/);
+});
+
+const emptyContext = {
+  topic: "GENERAL", itemQuery: null, itemReferenceKind: null, supplierOrderId: null,
+  supplierOrderCatalogCode: null, lastIntent: null, suggestedFollowUp: null,
+  statisticsPeriod: null, statisticsIntent: null, statisticsCode: null,
+};
+
+function ask(message, dependencies) {
+  return answerAssistantQuestion(
+    message, null, null, null, "Henrique", "test-user", "Henrique Klein",
+    null, null, null, null, null, null, [], emptyContext, dependencies,
+  );
+}
+
+test("Assistente envia perguntas abertas ao agente antes do roteador", async () => {
+  const agentCalls = [];
+  let routerCalls = 0;
+  const answer = await ask("Quais mínimos você acha que eu deveria ajustar conforme o que está saindo no mês?", {
+    agentEnabled: true,
+    agentRunner: async (input) => { agentCalls.push(input.message); return { message: "Análise pronta.", toolsUsed: [] }; },
+    semanticRouter: async () => { routerCalls += 1; throw new Error("não deveria rotear"); },
+  });
+  assert.equal(answer.message, "Análise pronta.");
+  assert.equal(agentCalls.length, 1);
+  assert.equal(routerCalls, 0);
+});
+
+test("Assistente envia ANALYSIS do roteador ao agente e respeita o agente desligado", async () => {
+  const router = async () => ({ status: "ROUTED", result: { intent: "ANALYSIS" }, model: "fake" });
+  const answer = await ask("Quem mexeu mais no estoque essa semana?", {
+    agentEnabled: true,
+    semanticRouter: router,
+    agentRunner: async () => ({ message: "Foi a Ana.", toolsUsed: ["historico_movimentacoes"] }),
+  });
+  assert.equal(answer.message, "Foi a Ana.");
+
+  let agentCalls = 0;
+  await ask("Quais mínimos você acha que eu deveria ajustar?", {
+    agentEnabled: false,
+    agentRunner: async () => { agentCalls += 1; return { message: "x", toolsUsed: [] }; },
+    semanticRouter: async () => ({ status: "ROUTED", result: { intent: "CLARIFY", reason: "MISSING_TARGET" }, model: "fake" }),
+  }).catch(() => null);
+  assert.equal(agentCalls, 0, "agente desligado nunca é chamado");
+});
+
+test("operação de estoque nunca vai para o agente, mesmo com palavras de análise", async () => {
+  let agentCalls = 0;
+  await ask("Devo dar baixa 2 do 1B", {
+    agentEnabled: true,
+    agentRunner: async () => { agentCalls += 1; return { message: "x", toolsUsed: [] }; },
+    semanticRouter: async () => ({ status: "FALLBACK", reason: "CONFIGURATION", providerErrorCategory: null, model: "fake" }),
+    manualStockOutputPreview: async () => ({ message: "Prévia de saída." }),
+    manualStockOutputBatchPreview: async () => ({ message: "Prévia de saída." }),
+  }).catch(() => null);
+  assert.equal(agentCalls, 0);
+});

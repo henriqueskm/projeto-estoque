@@ -23,6 +23,9 @@ import {
 } from "@/lib/ai/assistant";
 import { createClient } from "@/lib/supabase/server";
 
+// The read-only agent may consult several tools before answering.
+export const maxDuration = 60;
+
 type AuthenticationResult =
   | {
       userId: string;

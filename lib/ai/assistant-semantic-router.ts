@@ -117,6 +117,7 @@ export type AssistantSemanticResult =
         | { kind: (typeof deferredActionKinds)[number] };
     }
   | { intent: "CHAT" }
+  | { intent: "ANALYSIS" }
   | {
       intent: "CLARIFY";
       reason: (typeof clarificationReasons)[number];
@@ -254,6 +255,12 @@ export const semanticRouterSchema = {
     {
       type: "object",
       additionalProperties: false,
+      required: ["intent"],
+      properties: { intent: { type: "string", enum: ["ANALYSIS"] } },
+    },
+    {
+      type: "object",
+      additionalProperties: false,
       required: ["intent", "reason"],
       properties: {
         intent: { type: "string", enum: ["CLARIFY"] },
@@ -273,6 +280,7 @@ Distinções obrigatórias:
 - ACTION exige um pedido claro para preparar uma operação agora.
 - Relato passado ("já dei baixa") e negação ("não dê baixa") nunca são ACTION.
 - CHAT cobre cumprimento, agradecimento e conversa não operacional.
+- ANALYSIS é qualquer pergunta sobre os dados que não cabe exatamente em um QUERY específico: médias, tendências, comparações livres, cruzamentos, rankings sob outro critério, quem fez o quê, previsões, sugestões e opiniões sobre os números (ex.: quais mínimos ajustar). Na dúvida entre QUERY e ANALYSIS para pergunta aberta, use ANALYSIS.
 - CLARIFY quando faltam operação, quantidade, alvo ou referência contextual segura.
 
 Para ACTION manual:
@@ -291,6 +299,9 @@ Exemplos:
 - "Quanto sobrou do 1B?" => QUERY/INVENTORY_ITEM.
 - "Errei o saldo, como corrijo?" => HELP/STOCK_ADJUSTMENT.
 - "Faz 2" => CLARIFY.
+- "Quais mínimos você acha que eu deveria ajustar pelo que sai no mês?" => ANALYSIS.
+- "Qual a média de saída por mês do 2A?" => ANALYSIS.
+- "Quem deu mais saídas essa semana?" => ANALYSIS.
 
 Ações que não sejam entrada/saída manual devem apenas receber o action kind correspondente, com lines vazio, para o pipeline determinístico existente continuar.`;
 
@@ -382,6 +393,9 @@ export function parseAssistantSemanticResult(value: unknown): AssistantSemanticR
   }
   if (value.intent === "CHAT") {
     return hasOnlyKeys(value, ["intent"]) ? { intent: "CHAT" } : null;
+  }
+  if (value.intent === "ANALYSIS") {
+    return hasOnlyKeys(value, ["intent"]) ? { intent: "ANALYSIS" } : null;
   }
   if (value.intent === "CLARIFY") {
     return hasOnlyKeys(value, ["intent", "reason"]) && isEnumValue(clarificationReasons, value.reason)
