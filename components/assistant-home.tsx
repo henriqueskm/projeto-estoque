@@ -35,6 +35,7 @@ import { BrandMark } from "@/components/brand-mark";
 import { PwaInstallPrompt } from "@/components/pwa-install-prompt";
 import { PushNotificationPrompt } from "@/components/push-notification-prompt";
 import { useAuthenticatedProfile } from "@/components/authenticated-profile-provider";
+import { PullIndicator } from "@/components/pull-indicator";
 import {
   pullToStartOverThreshold,
   usePullToStartOver,
@@ -1385,27 +1386,19 @@ export function AssistantHome({
       ) : null}
 
       {pullDistance > 0 ? (
-        <div
-          aria-hidden="true"
-          style={{
-            transform: `translateY(${pullDistance - 32}px)`,
-            opacity: Math.min(1, pullDistance / 40),
-          }}
-          className="pointer-events-none absolute inset-x-0 top-[calc(max(0.5rem,env(safe-area-inset-top))+3.5rem)] z-30 flex justify-center px-4"
-        >
-          <div
-            className={`flex items-center gap-2 rounded-full border bg-surface px-4 py-2 text-base font-bold shadow-[0_10px_28px_-18px_rgba(23,29,33,0.75)] ${
-              isPullReady
-                ? "border-brand-gold-dark text-text-primary"
-                : "border-border-neutral text-text-muted"
-            }`}
-          >
-            <ComposeIcon className="size-5 shrink-0" />
-            {isPullReady
+        <PullIndicator
+          distance={pullDistance}
+          progress={pullDistance / pullToStartOverThreshold}
+          isReady={isPullReady}
+          rotateIcon={false}
+          icon={<ComposeIcon className="size-4" />}
+          label={
+            isPullReady
               ? "Solte para começar nova conversa"
-              : "Puxe para começar nova conversa"}
-          </div>
-        </div>
+              : "Puxe para começar nova conversa"
+          }
+          className="absolute top-[calc(max(0.5rem,env(safe-area-inset-top))+3.5rem)]"
+        />
       ) : null}
 
       <section

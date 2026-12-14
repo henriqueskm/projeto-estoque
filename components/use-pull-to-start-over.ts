@@ -2,30 +2,43 @@
 
 import { useEffect, useRef, useState, type RefObject } from "react";
 
-/** Finger distance (after damping) needed to start a new conversation. */
+/** Finger distance (after damping) needed to trigger the pull action. */
 export const pullToStartOverThreshold = 72;
 const maximumPull = 112;
 const damping = 0.5;
 
+type PullGestureOptions = {
+  enabled: boolean;
+  onTrigger: () => void;
+  /** Where the touch listeners live (a scroll container or the document). */
+  getTarget: () => HTMLElement | Document | null;
+  /** True when this touch may start a pull: already at the top, nothing else scrolled. */
+  canStart: (event: TouchEvent) => boolean;
+  /** True while the pull may keep going (still at the top). */
+  isAtTop: () => boolean;
+};
+
 /**
- * Touch "pull down" at the very top of a scroll container. Releasing past the
- * threshold calls `onTrigger`. Only reacts to a single finger that starts
- * while the container is already scrolled to the top.
+ * Touch "pull down" from the top. Releasing past the threshold calls
+ * `onTrigger`. Only a single finger that starts at the top counts.
  */
-export function usePullToStartOver(
-  containerRef: RefObject<HTMLElement | null>,
-  { enabled, onTrigger }: { enabled: boolean; onTrigger: () => void },
-) {
+export function usePullGesture({
+  enabled,
+  onTrigger,
+  getTarget,
+  canStart,
+  isAtTop,
+}: PullGestureOptions) {
   const [distance, setDistance] = useState(0);
-  const onTriggerRef = useRef(onTrigger);
+  const callbacksRef = useRef({ onTrigger, getTarget, canStart, isAtTop });
 
   useEffect(() => {
-    onTriggerRef.current = onTrigger;
-  }, [onTrigger]);
+    callbacksRef.current = { onTrigger, getTarget, canStart, isAtTop };
+  });
 
   useEffect(() => {
-    const container = containerRef.current;
-    if (!container || !enabled) {
+    const target = callbacksRef.current.getTarget();
+    if (!target || !enabled) {
       return;
     }
 
@@ -39,7 +52,7 @@ export function usePullToStartOver(
 
     function handleTouchStart(event: TouchEvent) {
       startY =
-        event.touches.length === 1 && container!.scrollTop <= 0
+        event.touches.length === 1 && callbacksRef.current.canStart(event)
           ? event.touches[0].clientY
           : null;
       update(0);
@@ -52,7 +65,7 @@ export function usePullToStartOver(
 
       const delta = event.touches[0].clientY - startY;
 
-      if (delta <= 0 || container!.scrollTop > 0) {
+      if (delta <= 0 || !callbacksRef.current.isAtTop()) {
         if (currentDistance > 0) update(0);
         if (delta < 0) startY = null;
         return;
@@ -67,22 +80,39 @@ export function usePullToStartOver(
       const shouldTrigger = currentDistance >= pullToStartOverThreshold;
       startY = null;
       update(0);
-      if (shouldTrigger) onTriggerRef.current();
+      if (shouldTrigger) callbacksRef.current.onTrigger();
     }
 
-    container.addEventListener("touchstart", handleTouchStart, { passive: true });
-    container.addEventListener("touchmove", handleTouchMove, { passive: false });
-    container.addEventListener("touchend", handleTouchEnd);
-    container.addEventListener("touchcancel", handleTouchEnd);
+    const start = handleTouchStart as EventListener;
+    const move = handleTouchMove as EventListener;
+    const end = handleTouchEnd as EventListener;
+    target.addEventListener("touchstart", start, { passive: true });
+    target.addEventListener("touchmove", move, { passive: false });
+    target.addEventListener("touchend", end);
+    target.addEventListener("touchcancel", end);
 
     return () => {
-      container.removeEventListener("touchstart", handleTouchStart);
-      container.removeEventListener("touchmove", handleTouchMove);
-      container.removeEventListener("touchend", handleTouchEnd);
-      container.removeEventListener("touchcancel", handleTouchEnd);
+      target.removeEventListener("touchstart", start);
+      target.removeEventListener("touchmove", move);
+      target.removeEventListener("touchend", end);
+      target.removeEventListener("touchcancel", end);
       setDistance(0);
     };
-  }, [containerRef, enabled]);
+  }, [enabled]);
 
   return enabled ? distance : 0;
+}
+
+/** Assistant: pull at the top of the conversation container. */
+export function usePullToStartOver(
+  containerRef: RefObject<HTMLElement | null>,
+  { enabled, onTrigger }: { enabled: boolean; onTrigger: () => void },
+) {
+  return usePullGesture({
+    enabled,
+    onTrigger,
+    getTarget: () => containerRef.current,
+    canStart: () => (containerRef.current?.scrollTop ?? 1) <= 0,
+    isAtTop: () => (containerRef.current?.scrollTop ?? 1) <= 0,
+  });
 }

@@ -9,6 +9,7 @@ import { SafisaPickupAlertProvider } from "@/components/safisa-pickup-alert-prov
 import { PushNotificationProvider } from "@/components/push-notification-provider";
 import { requireActiveProfile } from "@/lib/auth";
 import { PerformanceAuditPanel } from "@/components/performance-audit-panel";
+import { PagePullToRefresh } from "@/components/page-pull-to-refresh";
 import { measurePerformanceAudit } from "@/lib/performance-audit";
 
 export default function AuthenticatedLayout({
@@ -48,6 +49,7 @@ async function AuthenticatedContent({
               <div className="min-h-dvh pt-16 lg:pt-0 lg:pl-64">
                 {children}
               </div>
+              <PagePullToRefresh />
               {(process.env.NODE_ENV !== "production" || process.env.VERCEL_ENV === "preview") ? <PerformanceAuditPanel /> : null}
             </div>
           </AssistantConversationProvider>
