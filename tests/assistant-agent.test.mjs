@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
@@ -6,12 +7,14 @@ import {
   buildAgentMonthlyTargets,
   buildAgentStockRows,
   filterAgentStockRows,
+  prevalidateAgentFreeQuery,
   saoPauloMonthKey,
   saoPauloMonthStartIso,
 } from "../lib/assistant-agent-data.ts";
 import {
   AssistantAgentError,
   assistantAgentTools,
+  assistantReadViewCatalog,
   buildAssistantAgentInstructions,
   defaultAssistantAgentModel,
   resolveAssistantAgentModel,
@@ -311,4 +314,61 @@ test("operação de estoque nunca vai para o agente, mesmo com palavras de anál
     manualStockOutputBatchPreview: async () => ({ message: "Prévia de saída." }),
   }).catch(() => null);
   assert.equal(agentCalls, 0);
+});
+
+const migrationSql = readFileSync(
+  new URL("../supabase/migrations/20261214180000_assistant_read_only_query.sql", import.meta.url), "utf8",
+).replace(/\r\n/g, "\n");
+
+test("migration da consulta livre: só leitura, RLS do usuário e nada fora do assistant_read", () => {
+  const views = [...migrationSql.matchAll(/create view assistant_read\.(\w+) with \(security_invoker = true\)/g)].map((match) => match[1]);
+  const allViews = [...migrationSql.matchAll(/create view assistant_read\.(\w+)/g)].map((match) => match[1]);
+  assert.equal(views.length, 13);
+  assert.deepEqual(views, allViews, "toda view usa security_invoker");
+  assert.match(migrationSql, /create or replace function public\.assistant_read_query\(p_sql text\)\nreturns jsonb\nlanguage plpgsql\nstable\nsecurity invoker\nset search_path = assistant_read, pg_catalog/);
+  assert.match(migrationSql, /revoke all on function public\.assistant_read_query\(text\) from public, anon;/);
+  assert.match(migrationSql, /grant execute on function public\.assistant_read_query\(text\) to authenticated;/);
+  assert.match(migrationSql, /revoke all on schema assistant_read from public, anon;/);
+  assert.match(migrationSql, /profile\.id = \(select auth\.uid\(\)\) and profile\.is_active/);
+  assert.match(migrationSql, /limit 201/);
+  assert.doesNotMatch(migrationSql, /security definer/i);
+  assert.doesNotMatch(migrationSql, /\b(alter|drop) (table|function|policy)\b/i, "não altera nada existente");
+  for (const view of views) assert.match(assistantReadViewCatalog, new RegExp(`- (?:.*; )?${view}\\(`), `catálogo descreve ${view}`);
+});
+
+test("consulta livre: pré-validação simples; o banco faz a validação real", () => {
+  assert.equal(prevalidateAgentFreeQuery("  select codigo from itens; "), "select codigo from itens");
+  assert.equal(prevalidateAgentFreeQuery("WITH x as (select 1) select * from x"), "WITH x as (select 1) select * from x");
+  assert.equal(prevalidateAgentFreeQuery("delete from itens"), null);
+  assert.equal(prevalidateAgentFreeQuery(""), null);
+  assert.equal(prevalidateAgentFreeQuery(`select ${"1,".repeat(4000)}1`), null);
+  const tool = assistantAgentTools.find((entry) => entry.name === "consulta_livre");
+  assert.ok(tool, "ferramenta consulta_livre existe");
+  assert.deepEqual(tool.parameters.required, ["sql"]);
+  assert.match(tool.description, /saidas_e_entradas/);
+});
+
+test("agente usa a consulta livre e recebe o erro do SQL para corrigir", async () => {
+  const requests = [];
+  const sqls = [];
+  const result = await runAssistantAgent({
+    message: "Quem deu mais saídas em novembro?", recentConversation: [], firstName: null, apiKey: "k",
+    executors: {
+      consultar_estoque: async () => ({}), movimento_mensal: async () => ({}),
+      historico_movimentacoes: async () => ({}), pedidos_fornecedor: async () => ({}),
+      consulta_livre: async (args) => {
+        sqls.push(args.sql);
+        return sqls.length === 1 ? { erro: "column \"user\" does not exist" } : { linhas: [{ usuario: "Ana", qtd: 90 }] };
+      },
+    },
+    fetcher: responsesFetcher([
+      [{ type: "function_call", call_id: "q1", name: "consulta_livre", arguments: JSON.stringify({ sql: "select user from operacoes" }) }],
+      [{ type: "function_call", call_id: "q2", name: "consulta_livre", arguments: JSON.stringify({ sql: "select usuario, sum(quantidade) qtd from saidas_e_entradas where mes = '2026-11' group by usuario" }) }],
+      [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "A Ana, com 90 saídas." }] }],
+    ], requests),
+  });
+  assert.equal(result.message, "A Ana, com 90 saídas.");
+  assert.equal(sqls.length, 2);
+  const firstOutput = requests[1].input.find((entry) => entry.type === "function_call_output");
+  assert.match(firstOutput.output, /does not exist/);
 });

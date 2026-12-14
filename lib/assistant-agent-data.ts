@@ -462,6 +462,37 @@ export async function consultAgentHistory(query: {
 }
 
 // ---------------------------------------------------------------------------
+// Consulta livre (somente leitura) nas views do schema assistant_read
+// ---------------------------------------------------------------------------
+
+export const agentFreeQueryMaxLength = 6_000;
+
+// The database function is the real guard (STABLE, invoker RLS, allow-list of
+// views, row limit). This only rejects obviously invalid input early.
+export function prevalidateAgentFreeQuery(sql: string) {
+  const trimmed = sql.trim().replace(/;\s*$/, "");
+  if (!trimmed || trimmed.length > agentFreeQueryMaxLength) return null;
+  if (!/^(select|with)\s/i.test(trimmed)) return null;
+  return trimmed;
+}
+
+export async function consultAgentFreeQuery(sql: string) {
+  const query = prevalidateAgentFreeQuery(sql);
+  if (!query) {
+    return { erro: "Use uma única consulta SELECT ou WITH sobre as views do assistant_read." };
+  }
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("assistant_read_query", { p_sql: query });
+  if (error) {
+    if (error.code === "42501") throw new AssistantAgentDataError("Seu perfil não pode consultar os dados.");
+    if (error.code === "PGRST202") throw new AssistantAgentDataError("A consulta livre ainda não está disponível no banco.");
+    // SQL mistakes go back to the model so it can fix its own query.
+    return { erro: (error.message ?? "Consulta inválida.").replace(uuidPattern, "[id]").slice(0, 500) };
+  }
+  return data;
+}
+
+// ---------------------------------------------------------------------------
 // Pedidos de fornecedor (somente leitura)
 // ---------------------------------------------------------------------------
 

@@ -2,6 +2,7 @@ import "server-only";
 
 import {
   AssistantAgentDataError,
+  consultAgentFreeQuery,
   consultAgentHistory,
   consultAgentMonthlyMovement,
   consultAgentStock,
@@ -38,6 +39,22 @@ export class AssistantAgentError extends Error {
     this.code = code;
   }
 }
+
+// Views of the assistant_read schema (migration 20261214180000). Keep in sync.
+export const assistantReadViewCatalog = `Views disponíveis (PostgreSQL, schema assistant_read; use só estes nomes, sem prefixo de schema):
+- itens(item_id, codigo, descricao, tipo, tipo_codigo[SERVO|INSTALLATION_KIT|REPAIR_KIT|LOOSE_PART], modelo, ativo, estoque_minimo, saldo_avulso, montado_em_caixas). Servo: saldo_avulso = sem kit; total físico = saldo_avulso + montado_em_caixas.
+- caixas_completas(configuracao_id, codigo_principal, codigos, descricao, servo_codigo, servo_modelo, kit_codigo, saldo_montado, estoque_minimo, ativo, servo_id, kit_id)
+- codigos_comerciais(codigo, configuracao_id, ativo)
+- kits_prontos(kit_pronto_id, codigos, descricao, saldo_pronto, estoque_minimo, ativo); kit_pronto_componentes(kit_pronto_id, componente_tipo, componente_codigo, componente_descricao, quantidade_por_kit)
+- operacoes(operacao_id, tipo, tipo_codigo[INBOUND|OUTBOUND|ADJUSTMENT|ASSEMBLY|DISASSEMBLY|REVERSAL], origem, usuario, observacao, ocorrido_em, data, mes AAAA-MM, reverte_operacao_id, foi_revertida)
+- saidas_e_entradas(operacao_id, tipo, tipo_codigo[INBOUND|OUTBOUND], ocorrido_em, data, mes, usuario, foi_revertida, alvo_tipo[ITEM|CAIXA_COMPLETA|KIT_PRONTO], codigo, descricao, item_tipo_codigo, quantidade, saiu_de_caixa_ja_montada, montada_na_hora_da_saida, item_id, configuracao_id, kit_pronto_id). Vendas reais: tipo_codigo=OUTBOUND and not foi_revertida.
+- movimentos_saldo(operacao_id, tipo_codigo, ocorrido_em, data, mes, usuario, alvo_tipo, codigo, quantidade_antes, alteracao, quantidade_depois, alvo_id): toda alteração de saldo, inclusive ajustes e montagens.
+- alteracoes_minimo(data, alterado_em, alvo_tipo, codigo, minimo_anterior, minimo_novo, usuario)
+- pedidos(pedido_id, negociacao, data_pedido, status, encerramento, ativo, no_historico, linhas, pedido, retirado, cancelado, aguardando_retirada, lancado_no_estoque, aguardando_entrada, pronto_no_fornecedor, criado_por, criado_em, encerrado_em, observacao)
+- pedido_itens(pedido_id, negociacao, posicao, codigo, codigo_comercial, descricao, modelo, pedido, retirado, cancelado, aguardando_retirada, lancado_no_estoque, aguardando_entrada, pronto_no_fornecedor)
+- compatibilidade_reparo(servo_codigo, servo_modelo, reparo_codigo, reparo_descricao)
+- aplicacoes_veiculos(marca, categoria, veiculo, tipo_aplicacao, kit_codigo, servo, codigo_comercial, observacao)
+Datas: data e mes já estão no horário de São Paulo. Máximo de 200 linhas por consulta: agregue com group by/sum/count.`;
 
 const stockKinds = ["SERVO", "INSTALLATION_KIT", "REPAIR_KIT", "LOOSE_PART", "CAIXA_COMPLETA", "KIT_PRONTO"] as const;
 
@@ -97,6 +114,20 @@ export const assistantAgentTools = [
   },
   {
     type: "function",
+    name: "consulta_livre",
+    description: `Consulta SQL somente leitura (um único SELECT ou WITH, sem ponto e vírgula, comentários ou aspas duplas) para qualquer pergunta que as outras ferramentas não cobrem: cruzamentos, rankings, filtros por data/usuário, comparações. ${assistantReadViewCatalog}`,
+    strict: true,
+    parameters: {
+      type: "object",
+      additionalProperties: false,
+      required: ["sql"],
+      properties: {
+        sql: { type: "string", description: "Consulta PostgreSQL sobre as views listadas." },
+      },
+    },
+  },
+  {
+    type: "function",
     name: "pedidos_fornecedor",
     description: "Pedidos de fornecedor (somente leitura): ativos, histórico, por negociação ou código, aguardando retirada ou entrada no estoque.",
     strict: true,
@@ -122,6 +153,7 @@ export const assistantAgentToolProgressLabels: Record<AssistantAgentToolName, st
   movimento_mensal: "Calculando entradas e saídas por mês",
   historico_movimentacoes: "Consultando o histórico",
   pedidos_fornecedor: "Consultando os pedidos",
+  consulta_livre: "Consultando o banco de dados",
 };
 
 export type AssistantAgentToolExecutors = {
@@ -170,6 +202,7 @@ export const defaultAssistantAgentToolExecutors: AssistantAgentToolExecutors = {
     busca: text(args.busca, 100),
     pagina: integer(args.pagina, 1, 200, 1),
   }),
+  consulta_livre: (args) => consultAgentFreeQuery(typeof args.sql === "string" ? args.sql : ""),
   pedidos_fornecedor: (args) => consultAgentSupplierOrders({
     situacao: oneOf(["ATIVOS", "HISTORICO", "TODOS"] as const, args.situacao, "ATIVOS"),
     negociacao: text(args.negociacao, 40),
@@ -204,6 +237,7 @@ Como o negócio funciona:
 Como trabalhar:
 - Para qualquer número (saldo, mínimo, quantidade vendida, média, quem fez, pedidos), consulte as ferramentas. Nunca invente nem estime um número que pode ser consultado.
 - Pode chamar várias ferramentas e combiná-las. Prefira buscar tudo de uma vez (limite alto) a fazer muitas chamadas pequenas.
+- Use a consulta livre para tudo que as outras ferramentas não respondem diretamente (cruzar dados, filtrar por usuário ou data, rankings, contagens). Se ela devolver erro, corrija a consulta e tente de novo.
 - Em médias por mês, use os meses completos; cite o mês atual só como parcial.
 - Ao sugerir estoque mínimo: compare a média mensal de saída com o mínimo atual, explique o critério (ex.: mínimo ≈ média mensal de saída × cobertura desejada, arredondado para cima; padrão de 1 mês de cobertura se o usuário não disser outro) e destaque onde o mínimo está muito acima ou muito abaixo do que sai. Considere que um servo pode sair como Caixa completa ou sem kit. É uma sugestão; o usuário decide.
 - Se a pergunta for ambígua, responda com a interpretação mais útil e diga qual foi; pergunte só se for impossível seguir.
