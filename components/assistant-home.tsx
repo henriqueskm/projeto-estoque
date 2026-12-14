@@ -165,7 +165,7 @@ const supplierOrderPickupProgressLabels: Record<
 };
 
 function isStructuredAssistantMessage(content: string) {
-  return /(^|\n)\s*(?:[-*+]\s+|\d+[.)]\s+)/m.test(content);
+  return /(^|\n)\s*(?:[-*+]\s+|\d+[.)]\s+|\|.*\|\s*$)/m.test(content);
 }
 
 export function AssistantHome({
