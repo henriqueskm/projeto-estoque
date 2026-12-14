@@ -15,6 +15,7 @@ import {
   AssistantAgentError,
   assistantAgentTools,
   assistantReadViewCatalog,
+  parseAssistantAgentProposalRequest,
   buildAssistantAgentInstructions,
   defaultAssistantAgentModel,
   resolveAssistantAgentModel,
@@ -255,7 +256,8 @@ test("agente: limite de rodadas força resposta e erros do provedor viram códig
 
 test("instruções do agente: só leitura, sem inventar números e sem detalhes internos", () => {
   const instructions = buildAssistantAgentInstructions(new Date("2026-12-14T15:00:00Z"), null);
-  assert.match(instructions, /não altera o estoque/i);
+  assert.match(instructions, /nunca altera o estoque nem pedidos sozinho/i);
+  assert.match(instructions, /só o usuário confirma/i);
   assert.match(instructions, /Montagem e desmontagem são internas/);
   assert.match(instructions, /Não mencione ferramentas/);
 });
@@ -471,4 +473,110 @@ test("rota do chat envia etapas em NDJSON só quando o cliente pede", () => {
   const home = readFileSync(new URL("../components/assistant-home.tsx", import.meta.url), "utf8");
   assert.match(home, /Accept: `\$\{assistantChatStreamContentType\}, application\/json`/);
   assert.match(home, /<AssistantLiveProgress steps=\{liveSteps\} text=\{liveText\} \/>/);
+});
+
+const noReads = {
+  consultar_estoque: async () => ({}), movimento_mensal: async () => ({}),
+  historico_movimentacoes: async () => ({}), pedidos_fornecedor: async () => ({}), consulta_livre: async () => ({}),
+};
+
+test("proposta: validação dos argumentos do preparar_operacao", () => {
+  assert.deepEqual(parseAssistantAgentProposalRequest({
+    tipo: "SAIDA",
+    linhas: [{ codigo: "Cód. 2A", quantidade: 2, alvo: "CAIXA_COMPLETA" }, { codigo: "KT-18", quantidade: 1, alvo: "NAO_INFORMADO" }],
+  }), { ok: true, request: { kind: "OUTBOUND", lines: [
+    { code: "2A", quantity: 2, target: "COMMERCIAL_CODE" }, { code: "KT-18", quantity: 1, target: null },
+  ] } });
+  assert.equal(parseAssistantAgentProposalRequest({ tipo: "APAGAR", linhas: [] }).ok, false);
+  assert.equal(parseAssistantAgentProposalRequest({ tipo: "ENTRADA", linhas: [] }).ok, false);
+  assert.equal(parseAssistantAgentProposalRequest({ tipo: "ENTRADA", linhas: [{ codigo: "2", quantidade: 0, alvo: "ITEM" }] }).ok, false);
+  assert.equal(parseAssistantAgentProposalRequest({ tipo: "ENTRADA", linhas: [{ codigo: "2", quantidade: 1.5, alvo: "ITEM" }] }).ok, false);
+  assert.equal(parseAssistantAgentProposalRequest({
+    tipo: "MONTAGEM", linhas: [{ codigo: "2A", quantidade: 1, alvo: "CAIXA_COMPLETA" }, { codigo: "2B", quantidade: 1, alvo: "CAIXA_COMPLETA" }],
+  }).ok, false, "montagem: uma Caixa por prévia");
+  assert.equal(parseAssistantAgentProposalRequest({
+    tipo: "ENTRADA", linhas: Array.from({ length: 31 }, () => ({ codigo: "2", quantidade: 1, alvo: "ITEM" })),
+  }).ok, false);
+});
+
+test("proposta: erro de código volta ao modelo; prévia válida encerra e vira o card", async () => {
+  const requests = [];
+  const proposals = [];
+  const progress = [];
+  const result = await runAssistantAgent({
+    message: "Dá entrada nesses que você listou", recentConversation: [], firstName: null, apiKey: "k",
+    executors: noReads,
+    onProgress: (event) => progress.push(event.label),
+    proposer: async (request) => {
+      proposals.push(request);
+      return proposals.length === 1
+        ? { ok: false, erro: "Não encontrei um item ativo com o código 1HH." }
+        : { ok: true, proposal: { card: "entrada" }, message: "Confira a entrada." };
+    },
+    fetcher: responsesFetcher([
+      [{ type: "function_call", call_id: "p1", name: "preparar_operacao", arguments: JSON.stringify({ tipo: "ENTRADA", linhas: [{ codigo: "1HH", quantidade: 18, alvo: "CAIXA_COMPLETA" }] }) }],
+      [{ type: "function_call", call_id: "p2", name: "preparar_operacao", arguments: JSON.stringify({ tipo: "ENTRADA", linhas: [{ codigo: "1H", quantidade: 18, alvo: "CAIXA_COMPLETA" }, { codigo: "9A", quantidade: 12, alvo: "CAIXA_COMPLETA" }] }) }],
+      [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "não deveria chegar aqui" }] }],
+    ], requests),
+  });
+  assert.deepEqual(result.proposal, { card: "entrada" });
+  assert.equal(result.message, "Confira a entrada.");
+  assert.equal(requests.length, 2, "parou na prévia válida");
+  assert.ok(requests[0].tools.some((tool) => tool.name === "preparar_operacao"));
+  const firstOutput = requests[1].input.find((entry) => entry.type === "function_call_output");
+  assert.match(firstOutput.output, /1HH/);
+  assert.deepEqual(proposals[1].lines.map((line) => line.code), ["1H", "9A"]);
+  assert.ok(progress.includes("Preparando a prévia"));
+});
+
+test("sem proposer o agente nem recebe a ferramenta de operação", async () => {
+  const requests = [];
+  await runAssistantAgent({
+    message: "oi", recentConversation: [], firstName: null, apiKey: "k", executors: noReads,
+    fetcher: responsesFetcher([[{ type: "message", role: "assistant", content: [{ type: "output_text", text: "Olá" }] }]], requests),
+  });
+  assert.ok(!requests[0].tools.some((tool) => tool.name === "preparar_operacao"));
+});
+
+test("Assistente: CLARIFY tenta o agente, que devolve o card da prévia do backend", async () => {
+  const built = [];
+  const previewCard = { message: "Prévia de entrada", structuredBlock: { kind: "manual_stock_entry_preview" } };
+  const answer = await ask("Dá entrada nesses que você recomendou", {
+    agentEnabled: true,
+    semanticRouter: async () => ({ status: "ROUTED", result: { intent: "CLARIFY", reason: "UNSAFE_REFERENCE" }, model: "fake" }),
+    agentProposalBuilder: async (request) => { built.push(request); return previewCard; },
+    agentRunner: async (input) => {
+      const prepared = await input.proposer({ kind: "INBOUND", lines: [{ code: "1H", quantity: 18, target: "COMMERCIAL_CODE" }] });
+      assert.equal(prepared.ok, true);
+      return { message: prepared.message, toolsUsed: [], proposal: prepared.proposal };
+    },
+  });
+  assert.equal(answer.structuredBlock?.kind, "manual_stock_entry_preview");
+  assert.equal(built.length, 1);
+});
+
+test("Assistente: card de erro da prévia volta ao agente como erro", async () => {
+  let prepared;
+  await ask("Dá saída daqueles", {
+    agentEnabled: true,
+    semanticRouter: async () => ({ status: "ROUTED", result: { intent: "CLARIFY", reason: "UNSAFE_REFERENCE" }, model: "fake" }),
+    agentProposalBuilder: async () => ({
+      message: "Não encontrei um item ativo com o código X.",
+      structuredBlock: { kind: "manual_stock_output_result", outcome: "error" },
+    }),
+    agentRunner: async (input) => {
+      prepared = await input.proposer({ kind: "OUTBOUND", lines: [{ code: "X", quantity: 1, target: null }] });
+      return { message: "Qual código?", toolsUsed: [] };
+    },
+  });
+  assert.deepEqual(prepared, { ok: false, erro: "Não encontrei um item ativo com o código X." });
+});
+
+test("Assistente: CLARIFY volta à pergunta antiga se o agente falhar", async () => {
+  const answer = await ask("Dá entrada nesses", {
+    agentEnabled: true,
+    semanticRouter: async () => ({ status: "ROUTED", result: { intent: "CLARIFY", reason: "MISSING_TARGET" }, model: "fake" }),
+    agentRunner: async () => { throw new Error("falhou"); },
+  });
+  assert.equal(answer.message, "Qual código ou modelo você deseja usar?");
 });

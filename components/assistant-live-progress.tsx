@@ -1,5 +1,7 @@
 "use client";
 
+import { AssistantMessageContent } from "@/components/assistant-message-content";
+
 // Steps of the answer being prepared, like "Entendendo a pergunta" →
 // "Consultando o estoque" → "Escrevendo a resposta". Finished steps get a
 // check mark (text, not only color); the current one pulses.
@@ -33,9 +35,9 @@ export function AssistantLiveProgress({ steps, text }: { steps: string[]; text: 
         })}
       </ol>
       {text ? (
-        <p className="mt-2.5 whitespace-pre-wrap break-words border-t border-violet-200 pt-2.5 text-sm leading-6 text-text-primary [overflow-wrap:anywhere] sm:text-base">
-          {text}
-        </p>
+        <div className="mt-2.5 border-t border-violet-200 pt-2.5 text-sm leading-6 text-text-primary sm:text-base">
+          <AssistantMessageContent content={text} />
+        </div>
       ) : null}
     </div>
   );
