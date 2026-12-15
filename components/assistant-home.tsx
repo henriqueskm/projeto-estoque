@@ -79,7 +79,6 @@ import {
   assistantChatStreamContentType,
   readAssistantChatStream,
 } from "@/lib/assistant-chat-stream";
-import { appendAssistantVoiceTranscript } from "@/lib/assistant-voice-contract";
 import { assistantNewConversationRequestEvent } from "@/lib/assistant-ui-events";
 import {
   buildAssistantRecentConversation,
@@ -532,9 +531,11 @@ export function AssistantHome({
       configurationAssemblySelection?: AssistantConfigurationAssemblySelection;
       configurationDisassemblySelection?: AssistantConfigurationDisassemblySelection;
     },
+    fromVoice = false,
   ) {
+    // While a voice message is being sent, the only lock is the voice itself.
     if (
-      isInteractionLocked ||
+      (fromVoice ? isPending || isRefreshingStock : isInteractionLocked) ||
       requestInFlightRef.current ||
       !submittedMessage ||
       submittedMessage.length > assistantMessageMaxLength
@@ -680,7 +681,8 @@ export function AssistantHome({
       ]);
     } finally {
       requestInFlightRef.current = false;
-      shouldRestoreFocusRef.current = true;
+      // After a voice message the keyboard must not pop up.
+      shouldRestoreFocusRef.current = !fromVoice;
       setLiveSteps([]);
       setLiveText("");
       setIsPending(false);
@@ -1391,18 +1393,12 @@ export function AssistantHome({
     window.requestAnimationFrame(() => textareaRef.current?.focus());
   }
 
-  function appendVoiceTranscript(transcript: string) {
-    const nextDraft = appendAssistantVoiceTranscript(draft, transcript);
-    if (!nextDraft || nextDraft.length > assistantMessageMaxLength) {
-      setFeedback("A transcrição ficou muito longa para o campo de mensagem.");
-      return false;
-    }
-    setDraft(nextDraft);
-    setFeedback(null);
-    window.requestAnimationFrame(() => {
-      textareaRef.current?.focus();
-      resizeTextarea();
-    });
+  // A voice message is sent as soon as it is transcribed. It only asks: every
+  // stock or order change still needs its own confirmation button.
+  function sendVoiceTranscript(transcript: string) {
+    const voiceMessage = transcript.trim();
+    if (!voiceMessage || voiceMessage.length > assistantMessageMaxLength) return false;
+    void sendAssistantMessage(voiceMessage, undefined, true);
     return true;
   }
 
@@ -1756,7 +1752,7 @@ export function AssistantHome({
                   </section>
                 );
               })}
-              {isInteractionLocked && !hasOperationalConfirmation ? (
+              {(isPending || isRefreshingStock) && !hasOperationalConfirmation ? (
                 <section
                   role="status"
                   aria-label="Resposta da Assistente NK em andamento"
@@ -1835,7 +1831,7 @@ export function AssistantHome({
               </div>
             ) : null}
 
-            <div className="flex flex-wrap items-end gap-1.5 sm:gap-2">
+            <div className="relative flex flex-wrap items-end gap-1.5 sm:gap-2">
               <div className="relative shrink-0">
                 <button
                   ref={menuButtonRef}
@@ -1905,22 +1901,27 @@ export function AssistantHome({
                 />
               </label>
 
-              <AssistantVoiceDictation
-                disabled={isComposerLocked || Boolean(attachment)}
-                cameraOpen={isCameraCaptureOpen}
-                onBusyChange={setIsVoiceBusy}
-                onRequestStart={() => setIsAttachmentMenuOpen(false)}
-                onTranscript={appendVoiceTranscript}
-              />
-
-              <button
-                type="submit"
-                disabled={!canSubmit}
-                aria-label="Enviar mensagem"
-                className="nk-focus inline-flex size-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-violet-700 to-blue-700 text-white transition hover:from-violet-800 hover:to-blue-800 disabled:cursor-not-allowed disabled:opacity-35"
-              >
-                <SendIcon className="size-5" />
-              </button>
+              {draft.trim() || attachment ? (
+                <button
+                  type="submit"
+                  disabled={!canSubmit}
+                  aria-label="Enviar mensagem"
+                  className="nk-focus inline-flex size-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-violet-700 to-blue-700 text-white transition hover:from-violet-800 hover:to-blue-800 disabled:cursor-not-allowed disabled:opacity-35"
+                >
+                  <SendIcon className="size-5" />
+                </button>
+              ) : (
+                <AssistantVoiceDictation
+                  disabled={isComposerLocked}
+                  cameraOpen={isCameraCaptureOpen}
+                  onBusyChange={setIsVoiceBusy}
+                  onRequestStart={() => {
+                    setIsAttachmentMenuOpen(false);
+                    setFeedback(null);
+                  }}
+                  onTranscript={sendVoiceTranscript}
+                />
+              )}
             </div>
 
             {feedback ? (

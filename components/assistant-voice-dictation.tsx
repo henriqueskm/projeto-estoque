@@ -1,13 +1,19 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { MicrophoneIcon } from "@/components/icons";
+import { useCallback, useEffect, useRef, useState, type MouseEvent, type PointerEvent } from "react";
+import { ChevronDownIcon, LockIcon, MicrophoneIcon, SendIcon, TrashIcon } from "@/components/icons";
 import {
   AssistantVoicePreparationError,
   preferredAssistantVoiceRecorderMimeType,
   createAssistantVoiceUpload,
 } from "@/lib/assistant-voice-audio";
-import { assistantVoiceClientTimeoutMs, assistantVoiceMaxDurationSeconds, assistantVoiceUploadFormat } from "@/lib/assistant-voice-contract";
+import { assistantVoiceBitsPerSecond, assistantVoiceClientTimeoutMs, assistantVoiceMaxDurationSeconds, assistantVoiceUploadFormat } from "@/lib/assistant-voice-contract";
+import {
+  resolveVoiceHoldGesture,
+  resolveVoiceRelease,
+  voiceCancelDistance,
+  voiceLockDistance,
+} from "@/lib/assistant-voice-gesture";
 import { discardAssistantVoicePermissionResult } from "@/lib/assistant-voice-permission-guard";
 
 type AssistantVoiceDictationState =
@@ -39,7 +45,8 @@ function voiceMessage(error: unknown) {
 }
 
 function elapsedLabel(seconds: number) {
-  return `00:${String(Math.min(seconds, assistantVoiceMaxDurationSeconds)).padStart(2, "0")}`;
+  const safe = Math.min(seconds, assistantVoiceMaxDurationSeconds);
+  return `${Math.floor(safe / 60)}:${String(safe % 60).padStart(2, "0")}`;
 }
 
 export function AssistantVoiceDictation({
@@ -52,6 +59,10 @@ export function AssistantVoiceDictation({
   const [state, setState] = useState<AssistantVoiceDictationState>("idle");
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [message, setMessage] = useState<string | null>(null);
+  const [isLocked, setIsLocked] = useState(false);
+  const [drag, setDrag] = useState({ x: 0, y: 0 });
+  const pressRef = useRef<{ pointerId: number; x: number; y: number; startedAt: number } | null>(null);
+  const onTranscriptRef = useRef(onTranscript);
   const streamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
@@ -64,6 +75,10 @@ export function AssistantVoiceDictation({
   const permissionRequestIdRef = useRef(0);
   const requestAbortRef = useRef<AbortController | null>(null);
   const mountedRef = useRef(true);
+
+  useEffect(() => {
+    onTranscriptRef.current = onTranscript;
+  }, [onTranscript]);
 
   const transition = useCallback((nextState: AssistantVoiceDictationState) => {
     stateRef.current = nextState;
@@ -164,7 +179,7 @@ export function AssistantVoiceDictation({
             : "Não foi possível transcrever agora. Tente novamente em alguns instantes.",
         );
       }
-      if (!onTranscript(transcript)) {
+      if (!onTranscriptRef.current(transcript)) {
         throw new Error("A transcrição ficou muito longa para o campo de mensagem.");
       }
       chunksRef.current = [];
@@ -181,7 +196,7 @@ export function AssistantVoiceDictation({
             : "Não foi possível transcrever agora. Tente novamente.";
       showError(safeMessage);
     }
-  }, [onTranscript, showError, transition]);
+  }, [showError, transition]);
 
   const stopRecording = useCallback((shouldTranscribe: boolean) => {
     if (stateRef.current !== "recording") return;
@@ -222,6 +237,9 @@ export function AssistantVoiceDictation({
       return;
     }
 
+    // Wakes the server while the person is still talking, so the upload does not
+    // pay for a cold start.
+    void fetch("/api/assistant/transcribe", { method: "GET", cache: "no-store" }).catch(() => undefined);
     onRequestStart();
     onBusyChange(true);
     const permissionRequestId = permissionRequestIdRef.current + 1;
@@ -259,8 +277,8 @@ export function AssistantVoiceDictation({
         )
         : null;
       const recorder = mimeType
-        ? new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 64_000 })
-        : new MediaRecorder(stream, { audioBitsPerSecond: 64_000 });
+        ? new MediaRecorder(stream, { mimeType, audioBitsPerSecond: assistantVoiceBitsPerSecond })
+        : new MediaRecorder(stream, { audioBitsPerSecond: assistantVoiceBitsPerSecond });
       recorderRef.current = recorder;
       recorder.ondataavailable = (event) => {
         if (event.data.size) chunksRef.current.push(event.data);
@@ -308,6 +326,7 @@ export function AssistantVoiceDictation({
       }, assistantVoiceMaxDurationSeconds * 1_000);
       transition("recording");
     } catch (error) {
+      if (permissionRequestId !== permissionRequestIdRef.current) return;
       stopTracks();
       showError(voiceMessage(error));
     }
@@ -346,6 +365,7 @@ export function AssistantVoiceDictation({
   }, [clearTimers, stopTracks, transition]);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       clearPendingWork();
@@ -358,55 +378,158 @@ export function AssistantVoiceDictation({
   }, [clearPendingWork, onBusyChange, stopTracks]);
 
   const isRecording = state === "recording";
+  const isCapturing = isRecording || state === "requesting_permission";
+  const isProcessing = state === "preparing_audio" || state === "transcribing";
+  const isHolding = isCapturing && !isLocked;
   const canStart = !disabled && !cameraOpen && (state === "idle" || state === "error");
+  const remainingSeconds = assistantVoiceMaxDurationSeconds - elapsedSeconds;
+
+  function lockRecording() {
+    pressRef.current = null;
+    setDrag({ x: 0, y: 0 });
+    setIsLocked(true);
+  }
+
+  function discardRecording() {
+    pressRef.current = null;
+    setDrag({ x: 0, y: 0 });
+    if (stateRef.current === "requesting_permission") permissionRequestIdRef.current += 1;
+    if (stateRef.current === "recording") stopRecording(false);
+    else cancelPendingPreparation();
+  }
+
+  function handlePointerDown(event: PointerEvent<HTMLButtonElement>) {
+    if (!canStart || event.button !== 0 || !event.isPrimary) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    pressRef.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, startedAt: event.timeStamp };
+    setIsLocked(false);
+    setDrag({ x: 0, y: 0 });
+    void startRecording();
+  }
+
+  function handlePointerMove(event: PointerEvent<HTMLButtonElement>) {
+    const press = pressRef.current;
+    if (!press || press.pointerId !== event.pointerId) return;
+    const x = event.clientX - press.x;
+    const y = event.clientY - press.y;
+    const gesture = resolveVoiceHoldGesture(x, y);
+    if (gesture === "lock") lockRecording();
+    else if (gesture === "cancel") discardRecording();
+    else setDrag({ x: Math.min(0, x), y: Math.min(0, y) });
+  }
+
+  function handlePointerUp(event: PointerEvent<HTMLButtonElement>) {
+    const press = pressRef.current;
+    if (!press || press.pointerId !== event.pointerId) return;
+    const release = resolveVoiceRelease(event.timeStamp - press.startedAt, stateRef.current === "recording");
+    if (release === "lock") {
+      lockRecording();
+      return;
+    }
+    pressRef.current = null;
+    setDrag({ x: 0, y: 0 });
+    stopRecording(true);
+  }
+
+  // The system can take the touch away (permission prompt, notification). Keep
+  // what was said and let the person decide with the hands-free buttons.
+  function handlePointerCancel(event: PointerEvent<HTMLButtonElement>) {
+    if (pressRef.current?.pointerId === event.pointerId) lockRecording();
+  }
+
+  // Keyboard and screen readers have no press-and-hold: they start hands-free.
+  function handleClick(event: MouseEvent<HTMLButtonElement>) {
+    if (event.detail !== 0 || !canStart) return;
+    setIsLocked(true);
+    void startRecording();
+  }
 
   return (
     <>
-      <button
-        type="button"
-        disabled={!canStart}
-        onClick={() => void startRecording()}
-        aria-label="Gravar mensagem por voz"
-        className="nk-focus inline-flex size-11 shrink-0 items-center justify-center rounded-xl bg-app-background text-text-primary transition hover:bg-brand-gold-soft disabled:cursor-not-allowed disabled:opacity-50"
-      >
-        <MicrophoneIcon className="size-5" />
-      </button>
-
-      {state === "requesting_permission" || isRecording || state === "preparing_audio" || state === "transcribing" ? (
-        <div role="status" aria-live="polite" className="order-last basis-full rounded-xl bg-app-background px-3 py-2 text-xs font-semibold text-text-muted">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span>
-              {isRecording
-                ? `🎙 Gravando ${elapsedLabel(elapsedSeconds)}`
-                : state === "requesting_permission"
-                  ? "Solicitando acesso ao microfone..."
-                  : message ?? "Preparando áudio..."}
+      {isCapturing || isProcessing ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`absolute inset-0 z-10 flex min-h-11 items-center gap-2 rounded-xl bg-surface pl-1 text-sm font-semibold text-text-primary ${isHolding ? "pr-14" : ""}`}
+        >
+          {isHolding ? (
+            <span aria-hidden="true" className="inline-flex size-11 shrink-0 items-center justify-center text-red-700">
+              <TrashIcon className="size-5" style={{ transform: `scale(${1 + Math.min(1, -drag.x / voiceCancelDistance) * 0.35})` }} />
             </span>
-            {isRecording || state === "preparing_audio" ? (
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={isRecording ? () => stopRecording(false) : cancelPendingPreparation}
-                  className="nk-focus min-h-9 rounded-lg px-2.5 text-xs font-black text-text-primary transition hover:bg-surface"
-                  aria-label="Cancelar gravação"
-                >
-                  Cancelar
-                </button>
-                {isRecording ? (
-                  <button
-                    type="button"
-                    onClick={() => stopRecording(true)}
-                    className="nk-focus min-h-9 rounded-lg bg-brand-charcoal px-3 text-xs font-black text-white transition hover:bg-black"
-                    aria-label="Parar gravação"
-                  >
-                    Parar
-                  </button>
-                ) : null}
-              </div>
-            ) : null}
-          </div>
+          ) : state === "transcribing" ? null : (
+            <button
+              type="button"
+              onClick={discardRecording}
+              className="nk-focus inline-flex size-11 shrink-0 items-center justify-center rounded-xl text-red-700 transition hover:bg-red-50"
+              aria-label="Excluir gravação"
+            >
+              <TrashIcon className="size-5" />
+            </button>
+          )}
+
+          {isCapturing ? (
+            <>
+              <span aria-hidden="true" className={`size-2.5 shrink-0 rounded-full bg-red-600 ${isRecording ? "motion-safe:animate-pulse" : "opacity-30"}`} />
+              <span className="sr-only">{isRecording ? "Gravando" : "Preparando o microfone"}</span>
+              <span aria-hidden="true" className="shrink-0 font-mono tabular-nums">{elapsedLabel(elapsedSeconds)}</span>
+              <span
+                className="min-w-0 flex-1 truncate text-center text-xs text-text-muted"
+                style={isHolding ? { transform: `translateX(${drag.x / 2}px)`, opacity: 1 - Math.min(0.7, -drag.x / voiceCancelDistance) } : undefined}
+              >
+                {!isRecording
+                  ? "Preparando o microfone..."
+                  : remainingSeconds <= 10
+                    ? `Envia sozinho em ${remainingSeconds}s`
+                    : isHolding ? "‹ Deslize para excluir" : "Gravando..."}
+              </span>
+            </>
+          ) : (
+            <span className="flex min-w-0 flex-1 items-center gap-2 px-3 text-text-muted">
+              <span aria-hidden="true" className="size-4 shrink-0 rounded-full border-2 border-border-neutral border-t-violet-700 motion-safe:animate-spin" />
+              {message ?? "Preparando áudio..."}
+            </span>
+          )}
+
+          {isRecording && isLocked ? (
+            <button
+              type="button"
+              onClick={() => stopRecording(true)}
+              aria-label="Enviar gravação"
+              className="nk-focus inline-flex size-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-violet-700 to-blue-700 text-white transition hover:from-violet-800 hover:to-blue-800"
+            >
+              <SendIcon className="size-5" />
+            </button>
+          ) : null}
         </div>
       ) : null}
+
+      <div className={`relative shrink-0 ${isHolding ? "z-20" : ""}`}>
+        {isHolding ? (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute bottom-[calc(100%+1.25rem)] left-1/2 flex w-10 -translate-x-1/2 flex-col items-center gap-1 rounded-full border border-border-neutral bg-surface py-2.5 text-text-primary shadow-lg"
+          >
+            <LockIcon className="size-4" />
+            <ChevronDownIcon className="size-4 rotate-180 text-text-muted motion-safe:animate-bounce" />
+          </span>
+        ) : null}
+        <button
+          type="button"
+          disabled={!canStart && !isHolding}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerCancel}
+          onClick={handleClick}
+          onContextMenu={(event) => event.preventDefault()}
+          aria-label="Gravar mensagem por voz"
+          title="Segure para gravar ou toque para gravar sem segurar"
+          style={isHolding ? { transform: `translateY(${Math.max(-voiceLockDistance, drag.y)}px) scale(1.3)` } : undefined}
+          className={`nk-focus inline-flex size-11 touch-none items-center justify-center rounded-xl text-white transition-colors select-none [-webkit-touch-callout:none] disabled:cursor-not-allowed disabled:opacity-35 ${isHolding ? "bg-red-700 shadow-lg" : "bg-gradient-to-br from-violet-700 to-blue-700 hover:from-violet-800 hover:to-blue-800"}`}
+        >
+          <MicrophoneIcon className="size-5" />
+        </button>
+      </div>
 
       {state === "error" && message ? (
         <p role="status" aria-live="polite" className="order-last basis-full px-1 text-xs leading-5 font-semibold text-red-800">

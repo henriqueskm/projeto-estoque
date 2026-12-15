@@ -1,5 +1,5 @@
 const requestWindowMs = 10 * 60 * 1_000;
-const maximumRequestsPerWindow = 8;
+const maximumRequestsPerWindow = 40;
 
 const requestsByUser = new Map<string, number[]>();
 

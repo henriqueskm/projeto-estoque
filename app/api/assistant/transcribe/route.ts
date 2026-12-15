@@ -59,6 +59,11 @@ function isSameOrigin(request: Request) {
   }
 }
 
+// Warm-up ping sent when a recording starts; it does nothing else.
+export function GET() {
+  return new NextResponse(null, { status: 204, headers: { "Cache-Control": "no-store" } });
+}
+
 export async function POST(request: Request) {
   const startedAt = performance.now();
   if (!isSameOrigin(request)) return response({ error: "Origem da solicitação não permitida." }, 403);
