@@ -194,7 +194,7 @@ test("agendamento, rota pública só com segredo e migration fechada ao app", ()
   const vercel = JSON.parse(read("vercel.json"));
   assert.deepEqual(vercel.crons, [{ path: "/api/cron/weekly-summary", schedule: "0 11 * * 1" }]);
   assert.match(read("lib/supabase/proxy.ts"), /pathname === "\/api\/cron\/weekly-summary"/);
-  const migration = read("supabase/migrations/20261215120000_weekly_summary_pushes.sql");
+  const migration = read("supabase/migrations/20261215090756_weekly_summary_pushes.sql");
   assert.match(migration, /week_start date primary key/);
   assert.match(migration, /enable row level security/);
   assert.match(migration, /revoke all on table public\.weekly_summary_pushes from public, anon, authenticated/);
