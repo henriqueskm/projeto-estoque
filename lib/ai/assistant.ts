@@ -94,7 +94,7 @@ import {
   type AssistantAgentProposalRequest,
   type AssistantAgentProposer,
 } from "@/lib/ai/assistant-agent";
-import { isOpenAnalysisQuestion } from "@/lib/ai/assistant-agent-routing";
+import { assistantAgentAnswerIntent, isAgentFollowUp, isOpenAnalysisQuestion } from "@/lib/ai/assistant-agent-routing";
 import {
   isSemanticManualActionPreparationAllowed,
   routeAssistantMessageSemantically,
@@ -605,6 +605,7 @@ async function answerWithAgent(input: AgentAnswerInput): Promise<AssistantChatSu
     if (proposal) return proposal;
     return {
       message,
+      contextLastIntent: assistantAgentAnswerIntent,
       contextItemQuery: null,
       contextItemReferenceKind: null,
       contextSupplierOrderId: null,
@@ -1560,7 +1561,7 @@ async function answerAssistantQuestionRouted(
     !hasPendingSelection &&
     !hasOperationalRoute &&
     isAgentAvailable(dependencies) &&
-    isOpenAnalysisQuestion(message)
+    (isOpenAnalysisQuestion(message) || isAgentFollowUp(message, conversationContext.lastIntent))
   ) {
     return answerWithAgent({ message, firstName, recentConversation, dependencies, userId, profileName });
   }
