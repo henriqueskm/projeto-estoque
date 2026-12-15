@@ -49,6 +49,7 @@ export async function updateSession(request: NextRequest) {
     pathname === "/safisa/login";
   const handlesAuthenticationInRoute =
     pathname === "/api/assistant/chat" ||
+    pathname === "/api/cron/weekly-summary" ||
     pathname ===
       "/api/assistant/actions/supplier-order-pickup";
 

@@ -75,9 +75,10 @@ function statisticsError(): StatisticsDataResult {
 export async function loadStatisticsData(
   period: StatisticsPeriod,
   now = new Date(),
+  client?: SupabaseClient,
 ): Promise<StatisticsDataResult> {
   try {
-    const supabase = await createClient();
+    const supabase = client ?? (await createClient());
     const range = createStatisticsRange(period, now);
     const [
       batchesResult,
