@@ -2,9 +2,10 @@ import "server-only";
 
 import type { AssistantStockEntryTarget, AssistantStockOutputTarget } from "@/lib/assistant-types";
 import {
-  loadManualStockEntryTargetsByIds,
-  resolveManualStockEntryTargets,
-} from "@/lib/assistant-stock-entry-data";
+  loadStockFlowTargetsByIds,
+  resolveStockFlowTargets,
+  type StockFlowTargetKind,
+} from "@/lib/assistant-stock-flow-targets";
 import { createClient } from "@/lib/supabase/server";
 
 type SupabaseClient = Awaited<ReturnType<typeof createClient>>;
@@ -45,7 +46,7 @@ async function enrichOutputTargets(
   const balanceById = new Map(((balancesResult.data ?? []) as BalanceRow[]).map((row) => [row.item_id, safeQuantity(row.quantity)]));
   const enriched: AssistantStockOutputTarget[] = [];
   for (const target of targets) {
-    if (target.kind === "ITEM") {
+    if (target.kind !== "COMMERCIAL_CODE") {
       enriched.push({ ...target, availableStock: target.currentStock, autoAssemblyCapacity: 0,
         servo: null, installationKit: null });
       continue;
@@ -70,16 +71,16 @@ export async function resolveManualStockOutputTargets(
   query: string,
   requestedIdentity: "ITEM" | "COMMERCIAL_CODE" | null,
 ) {
-  const resolved = await resolveManualStockEntryTargets(supabase, query, requestedIdentity);
+  const resolved = await resolveStockFlowTargets(supabase, query, requestedIdentity);
   if (resolved.failed) return { targets: [] as AssistantStockOutputTarget[], failed: true };
   return enrichOutputTargets(supabase, resolved.targets);
 }
 
 export async function loadManualStockOutputTargetsByIds(
   supabase: SupabaseClient,
-  lines: Array<{ kind: "ITEM" | "COMMERCIAL_CODE"; targetId: string }>,
+  lines: Array<{ kind: StockFlowTargetKind; targetId: string }>,
 ) {
-  const loaded = await loadManualStockEntryTargetsByIds(supabase, lines);
+  const loaded = await loadStockFlowTargetsByIds(supabase, lines);
   if (loaded.failed) return { targets: new Map<string, AssistantStockOutputTarget>(), failed: true };
   const ordered = lines.map((line) => loaded.targets.get(`${line.kind}:${line.targetId}`)).filter(Boolean) as AssistantStockEntryTarget[];
   const enriched = await enrichOutputTargets(supabase, ordered);
