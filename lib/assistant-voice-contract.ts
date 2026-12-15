@@ -3,6 +3,8 @@ export const assistantVoiceSampleRate = 16_000;
 export const assistantVoiceChannels = 1;
 export const assistantVoiceBitsPerSample = 16;
 export const assistantVoiceMaxDurationSeconds = 60;
+// Enough for clear speech; half the upload of a music-grade recording.
+export const assistantVoiceBitsPerSecond = 32_000;
 export const assistantVoiceMaxFileBytes = 2_100_000;
 export const assistantVoiceMaxTranscriptLength = 1_000;
 export const assistantVoiceClientTimeoutMs = 30_000;
@@ -115,14 +117,6 @@ export function validateAssistantVoiceWav(bytes: Uint8Array) {
   }
 
   return { ok: true as const, info };
-}
-
-export function appendAssistantVoiceTranscript(draft: string, transcript: string) {
-  const currentDraft = draft.trimEnd();
-  const normalizedTranscript = transcript.trim();
-  if (!currentDraft) return normalizedTranscript;
-  if (!normalizedTranscript) return currentDraft;
-  return `${currentDraft} ${normalizedTranscript}`;
 }
 
 export function validateAssistantVoiceAudio(mime: string, bytes: Uint8Array) {

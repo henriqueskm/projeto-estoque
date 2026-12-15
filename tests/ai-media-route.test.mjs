@@ -93,8 +93,8 @@ for (const contentLength of [null, "1"]) {
   });
 }
 test("rota: rate-limit por usuário é preservado", async () => {
-  for (let i = 0; i < 8; i++) assert.equal((await POST(request())).status, 200);
-  assert.equal((await POST(request())).status, 429); assert.equal(providerCalls, 8);
+  for (let i = 0; i < 40; i++) assert.equal((await POST(request())).status, 200);
+  assert.equal((await POST(request())).status, 429); assert.equal(providerCalls, 40);
 });
 test("rota: erro 429 externo não expõe conteúdo bruto e não tenta novamente", async () => {
   globalThis.fetch = async () => { providerCalls++; return new Response("PRIVATE_PROVIDER_SENTINEL", { status: 429 }); };

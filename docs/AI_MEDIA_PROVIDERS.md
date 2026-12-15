@@ -176,9 +176,15 @@ atribuir custo/latência de produção a mocks ou evals locais.
 
 ## Voz: caminho curto
 
-MediaRecorder (64 kbit/s solicitado) → Blob comprimido → File → multipart →
-`POST /v1/audio/transcriptions` → `{ transcript }` → composer existente.
-Nunca envia a mensagem automaticamente. Transcrever não executa operação.
+MediaRecorder (32 kbit/s solicitado) → Blob comprimido → File → multipart →
+`POST /v1/audio/transcriptions` → `{ transcript }` → mensagem enviada à
+Assistente. O áudio transcrito é enviado automaticamente, como mensagem comum:
+qualquer operação continua exigindo prévia e botão de confirmação.
+
+Gestos: segurar grava e soltar envia; arrastar para cima grava sem segurar;
+arrastar para a esquerda ou tocar na lixeira exclui; toque rápido e teclado
+também gravam sem segurar. No início da gravação, um `GET` vazio na rota
+evita que o envio espere o servidor iniciar.
 
 | MIME aceito | Upload |
 | --- | --- |
@@ -208,7 +214,7 @@ Dicas não obrigam palavras na transcrição. Trim, não vazio e máximo de 1.00
 caracteres; sem pós-processamento que invente código ou interprete intenção.
 
 Deadline provider: 22 s; cliente: 30 s, incluindo leitura da resposta. Sem
-retry automático. 429 falha rapidamente. UX padrão passa direto de Parar para
+retry automático. 429 falha rapidamente. UX padrão passa direto de Enviar para
 “Transcrevendo...”; “Preparando áudio...” somente no fallback local.
 
 Instrumentação: clientPreparationMs, uploadAndProviderMs, totalMs (cliente,

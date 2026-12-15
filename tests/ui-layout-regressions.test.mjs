@@ -85,7 +85,7 @@ test("Assistant chat keeps transcription feedback below the composer controls", 
   assert.match(read("components/app-sidebar.tsx"), /w-\[min\(17\.5rem,calc\(100vw-3\.5rem\)\)\]/);
   assert.doesNotMatch(read("app\/(authenticated)\/layout.tsx"), /AssistantFloatingLink/);
   assert.doesNotMatch(home, /Consultas e fotos de Pedido geram prévias/);
-  assert.match(voice, /order-last basis-full rounded-xl/);
+  assert.match(voice, /absolute inset-0 z-10 flex min-h-11/);
   assert.match(voice, /order-last basis-full px-1 text-xs leading-5 font-semibold text-red-800/);
 });
 

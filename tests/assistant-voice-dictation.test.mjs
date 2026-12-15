@@ -3,7 +3,6 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
-  appendAssistantVoiceTranscript,
   assistantVoiceBitsPerSample,
   assistantVoiceChannels,
   assistantVoiceMaxDurationSeconds,
@@ -15,6 +14,10 @@ import {
   resetAssistantVoiceRateLimitForTests,
   takeAssistantVoiceTranscriptionSlot,
 } from "../lib/assistant-voice-rate-limit.ts";
+import {
+  resolveVoiceHoldGesture,
+  resolveVoiceRelease,
+} from "../lib/assistant-voice-gesture.ts";
 import { discardAssistantVoicePermissionResult } from "../lib/assistant-voice-permission-guard.ts";
 import { requestOpenAIMedia } from "../lib/ai/openai-media-provider.ts";
 
@@ -82,14 +85,24 @@ test("aceita somente WAV PCM mono de 16 kHz até sessenta segundos", () => {
   });
 });
 
-test("anexa o ditado ao draft sem espaços duplicados e não cria mensagem", () => {
-  assert.equal(appendAssistantVoiceTranscript("Pedido 40959 ", " e quanto falta retirar "), "Pedido 40959 e quanto falta retirar");
-  assert.equal(appendAssistantVoiceTranscript("", "sim pode fazer"), "sim pode fazer");
+test("gestos: arrastar para cima trava, para a esquerda exclui, movimento pequeno continua", () => {
+  assert.equal(resolveVoiceHoldGesture(0, 0), "hold");
+  assert.equal(resolveVoiceHoldGesture(-40, -30), "hold");
+  assert.equal(resolveVoiceHoldGesture(-10, -60), "lock");
+  assert.equal(resolveVoiceHoldGesture(-90, -10), "cancel");
+  assert.equal(resolveVoiceHoldGesture(120, 80), "hold", "direita e baixo não fazem nada");
+  assert.equal(resolveVoiceHoldGesture(-90, -120), "lock", "na diagonal vale a direção maior");
+});
+
+test("soltar envia só depois de segurar e com o microfone pronto; toque rápido grava sem segurar", () => {
+  assert.equal(resolveVoiceRelease(1_500, true), "send");
+  assert.equal(resolveVoiceRelease(120, true), "lock");
+  assert.equal(resolveVoiceRelease(1_500, false), "lock");
 });
 
 test("aplica um limite curto por usuário sem persistir áudio ou transcrição", () => {
   resetAssistantVoiceRateLimitForTests();
-  for (let request = 0; request < 8; request += 1) {
+  for (let request = 0; request < 40; request += 1) {
     assert.equal(takeAssistantVoiceTranscriptionSlot("profile-a", 10_000), true);
   }
   assert.equal(takeAssistantVoiceTranscriptionSlot("profile-a", 10_000), false);
@@ -175,34 +188,38 @@ test("a captura pede microfone somente por gesto, limita duração e encerra str
   const component = read("components/assistant-voice-dictation.tsx");
 
   assert.ok(component.includes("navigator.mediaDevices.getUserMedia({ audio: true })"));
-  assert.match(component, /onClick=\{\(\) => void startRecording\(\)\}/);
+  assert.match(component, /onPointerDown=\{handlePointerDown\}/);
+  assert.match(component, /event\.detail !== 0/, "teclado e leitor de tela também gravam");
+  assert.match(component, /audioBitsPerSecond: assistantVoiceBitsPerSecond/);
   assert.match(component, /new MediaRecorder\(stream/);
   assert.match(component, /assistantVoiceMaxDurationSeconds \* 1_000/);
   assert.match(component, /document\.visibilityState !== "hidden"/);
   assert.match(component, /streamRef\.current\?\.getTracks\(\)\.forEach\(\(track\) => track\.stop\(\)\)/);
-  assert.match(component, /aria-label="Cancelar gravação"/);
-  assert.match(component, /aria-label="Parar gravação"/);
+  assert.match(component, /aria-label="Excluir gravação"/);
+  assert.match(component, /aria-label="Enviar gravação"/);
   assert.match(component, /onBusyChange\(false\)/);
   assert.doesNotMatch(component, /sendAssistantMessage|handleSubmit|proposalToken|actions\/manual|actions\/supplier/);
 });
 
-test("o ditado só chama a transcrição e não submete nem confirma texto operacional", () => {
+test("o áudio transcrito vira mensagem comum e nunca confirma uma operação", () => {
   const component = read("components/assistant-voice-dictation.tsx");
   const home = read("components/assistant-home.tsx");
 
   assert.match(component, /fetch\("\/api\/assistant\/transcribe"/);
-  assert.match(component, /onTranscript\(transcript\)/);
+  assert.match(component, /onTranscriptRef\.current\(transcript\)/);
   assert.match(home, /<AssistantVoiceDictation/);
-  assert.match(home, /appendVoiceTranscript/);
   assert.match(home, /!isVoiceBusy/);
   assert.doesNotMatch(component, /requestSubmit\(|sendAssistantMessage\(|sendSupplierOrderPhoto\(/);
-  assert.doesNotMatch(home.match(/function appendVoiceTranscript[\s\S]*?\n  }/)?.[0] ?? "", /handleSubmit|sendAssistantMessage|requestSubmit/);
+  const sender = home.match(/function sendVoiceTranscript[\s\S]*?\n  }/)?.[0] ?? "";
+  assert.match(sender, /sendAssistantMessage\(voiceMessage, undefined, true\)/);
+  assert.doesNotMatch(sender, /Confirmation|proposalToken|\/actions\//);
 });
 
 test("a rota aceita somente um áudio permitido autenticado, sem payload operacional ou escrita", () => {
   const route = read("app/api/assistant/transcribe/route.ts");
 
   assert.match(route, /export async function POST/);
+  assert.match(route, /export function GET\(\) \{\s+return new NextResponse\(null, \{ status: 204/);
   assert.match(route, /multipart\/form-data/);
   assert.match(route, /entries\.length !== 1/);
   assert.match(route, /entries\[0\]\?\.\[0\] !== "audio"/);
