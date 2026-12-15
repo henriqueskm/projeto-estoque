@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
 import { CompatibleKitImages } from "@/components/compatible-kit-images";
 import { CommercialConfigurationImage } from "@/components/commercial-configuration-image";
+import { AssistantReadyPickup } from "@/components/assistant-ready-pickup";
+import type { AssistantReadyPickupBlock } from "@/lib/assistant-ready-pickup-block";
 import { SafisaBulkPickupAction } from "@/components/safisa-bulk-pickup-dialog";
 import { SupplierOrderPhotoLineReviewDialog, SupplierOrderPhotoHeaderReviewDialog } from "@/components/assistant-photo-review-dialog";
 import { useSemanticTransient } from "@/components/semantic-back-provider";
@@ -3258,6 +3260,7 @@ export function AssistantStructuredBlockView({
   onMinimumStockConfirm,
   onMinimumStockCancel,
   confirmingMinimumStock = false,
+  onReadyPickupResolved,
   onSupplierOrderFinalizationConfirm,
   onSupplierOrderFinalizationCancel,
   confirmingSupplierOrderFinalization = false,
@@ -3305,6 +3308,7 @@ export function AssistantStructuredBlockView({
   onMinimumStockConfirm?: (block: AssistantMinimumStockPreviewBlock) => void;
   onMinimumStockCancel?: (block: AssistantMinimumStockPreviewBlock) => void;
   confirmingMinimumStock?: boolean;
+  onReadyPickupResolved?: (block: AssistantReadyPickupBlock) => void;
   onSupplierOrderFinalizationConfirm?: (block: AssistantSupplierOrderFinalizationPreviewBlock) => void;
   onSupplierOrderFinalizationCancel?: (block: AssistantSupplierOrderFinalizationPreviewBlock) => void;
   confirmingSupplierOrderFinalization?: boolean;
@@ -3344,6 +3348,9 @@ export function AssistantStructuredBlockView({
     case "minimum_stock_preview":
       return <MinimumStockPreview block={block} disabled={disabled} confirming={confirmingMinimumStock}
         onConfirm={onMinimumStockConfirm} onCancel={onMinimumStockCancel} onPromptSelect={onPromptSelect} />;
+    case "safisa_ready_pickup":
+      return <AssistantReadyPickup block={block} disabled={disabled}
+        onResolved={onReadyPickupResolved} onPromptSelect={onPromptSelect} />;
     case "minimum_stock_result":
       return <MinimumStockResult block={block} />;
     case "supplier_order_finalization_preview":

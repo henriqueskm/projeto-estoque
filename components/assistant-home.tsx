@@ -1682,6 +1682,12 @@ export function AssistantHome({
                           onMinimumStockCancel={(block) => {
                             handleMinimumStockCancellation(chatMessage.id, block);
                           }}
+                          onReadyPickupResolved={(block) =>
+                            setMessages((current) => current.map((message) =>
+                              message.id === chatMessage.id
+                                ? { ...message, content: block.message, structuredBlock: block }
+                                : message))
+                          }
                           confirmingMinimumStock={confirmingMinimumStockMessageId === chatMessage.id}
                           onSupplierOrderFinalizationConfirm={(block) => {
                             void handleSupplierOrderFinalizationConfirmation(chatMessage.id, block);

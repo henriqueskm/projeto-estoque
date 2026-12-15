@@ -94,7 +94,8 @@ import {
   type AssistantAgentProposalRequest,
   type AssistantAgentProposer,
 } from "@/lib/ai/assistant-agent";
-import { assistantAgentAnswerIntent, isAgentFollowUp, isOpenAnalysisQuestion } from "@/lib/ai/assistant-agent-routing";
+import { createAssistantReadyPickupPreview } from "@/lib/assistant-ready-pickup";
+import { assistantAgentAnswerIntent, isAgentFollowUp, isOpenAnalysisQuestion, isReadyPickupRequest, mentionsReadyItems } from "@/lib/ai/assistant-agent-routing";
 import {
   isSemanticManualActionPreparationAllowed,
   routeAssistantMessageSemantically,
@@ -533,6 +534,10 @@ export async function buildAssistantAgentProposal(
   request: AssistantAgentProposalRequest,
   context: { userId: string; profileName: string | null },
 ): Promise<AssistantChatSuccess> {
+  if (request.kind === "READY_PICKUP") {
+    return createAssistantReadyPickupPreview(
+      { orders: request.orders, code: request.code, quantity: request.quantity }, context);
+  }
   const lines = request.lines.map((line) => ({
     quantity: line.quantity,
     targetQuery: line.code,
@@ -581,7 +586,8 @@ export async function buildAssistantAgentProposal(
 // Error result cards (code not found, unavailable...) go back to the agent so it
 // can fix the code; previews and clarification cards go to the user.
 function isFailedProposal(answer: AssistantChatSuccess) {
-  const block = answer.structuredBlock as { kind?: unknown; outcome?: unknown } | undefined;
+  const block = answer.structuredBlock as { kind?: unknown; outcome?: unknown; state?: unknown } | undefined;
+  if (block?.kind === "safisa_ready_pickup") return block.state === "error";
   return typeof block?.kind === "string" && block.kind.endsWith("_result") && block.outcome === "error";
 }
 
@@ -1566,6 +1572,23 @@ async function answerAssistantQuestionRouted(
     return answerWithAgent({ message, firstName, recentConversation, dependencies, userId, profileName });
   }
 
+  // Picking up ready supplier items, in any wording. A complete command (code
+  // and quantity, or everything of a known order) keeps the direct preview below.
+  const isCompletePickupCommand =
+    pickupRoute.kind === "AMBIGUOUS_PICKUP_MODE" || pickupRoute.kind === "CANCEL_PICKUP_ACTION" ||
+    (pickupRoute.kind === "PICKUP_ACTION" &&
+      (pickupRoute.request.mode !== "mark_all" ||
+        (Boolean(pickupRoute.request.negotiationNumber || lastSupplierOrderId) && !mentionsReadyItems(message))));
+  if (
+    !hasPendingSelection &&
+    isAgentAvailable(dependencies) &&
+    !isCompletePickupCommand &&
+    supplierOrderFinalizationRoute.kind === "NOT_FINALIZATION" &&
+    (isReadyPickupRequest(message) || pickupRoute.kind === "PICKUP_ACTION")
+  ) {
+    return answerWithAgent({ message, firstName, recentConversation, dependencies, userId, profileName });
+  }
+
   if (statisticsRoute.kind === "QUERY") {
     return answerAssistantStatistics(statisticsRoute.request);
   }
@@ -2143,9 +2166,10 @@ async function answerAssistantQuestionRouted(
   }
 
   if (pickupRoute.kind === "INVALID_PICKUP_ACTION") {
-    return {
-      message: pickupRoute.message,
-    };
+    return answerWithAgentOrClarify(
+      { message, firstName, recentConversation, dependencies, userId, profileName },
+      () => ({ message: pickupRoute.message }),
+    );
   }
 
   if (pickupRoute.kind === "AMBIGUOUS_PICKUP_MODE") {

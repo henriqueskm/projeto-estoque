@@ -895,8 +895,11 @@ Enquanto não existir uma administração completa de usuários:
   se pertencessem ao código;
 - o contexto efêmero de código em Pedidos é separado tanto do contexto de
   Pedido quanto do contexto de item no Estoque;
-- a Assistente nunca cria, edita, cancela, finaliza, retira ou lança estoque de
-  um pedido.
+- a Assistente nunca altera um pedido por conta própria;
+- a retirada dos itens prontos pode ser pedida em linguagem livre: a Assistente
+  só prepara a prévia com os dados oficiais e o usuário confirma no botão; a
+  confirmação registra a retirada e a entrada no estoque na mesma operação
+  transacional e idempotente.
 
 ## 40. Consultas exatas de itens pela Assistente IA
 

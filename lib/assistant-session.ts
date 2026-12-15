@@ -293,6 +293,8 @@ function sanitizeStructuredBlock(
     case "configuration_assembly_result":
     case "configuration_disassembly_result":
     case "minimum_stock_result":
+    // Kept as is: the database checks order versions and the idempotency key.
+    case "safisa_ready_pickup":
     case "supplier_order_finalization_result":
       return { block, mediaReferences: [] };
     case "assistant_action_result":

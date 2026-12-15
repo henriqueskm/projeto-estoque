@@ -36,12 +36,37 @@ const followUpReference = /\b(isso|disso|nisso|esse|essa|esses|essas|desse|dessa
 const followUpShortQuestion = /^(por que|porque|como assim|qual deles|quais deles|qual mais|quais mais|e ai|detalha|detalhe|explica|explique|resume|resuma|ordena|ordene|so os|so as)\b/;
 
 export function isAgentFollowUp(message: string, lastIntent: string | null) {
-  if (lastIntent !== assistantAgentAnswerIntent) return false;
+  // "Só os da 41361" after a ready-pickup card is also the agent's to adjust.
+  if (lastIntent !== assistantAgentAnswerIntent && lastIntent !== "safisa_ready_pickup") return false;
   const normalized = normalize(message).replace(/[?!.,;:]+/g, " ").replace(/\s+/g, " ").trim();
   if (!normalized || normalized.length > 160) return false;
   if (operationWithQuantity.test(normalized)) return false;
   return followUpStart.test(normalized) || followUpShortQuestion.test(normalized) ||
     (normalized.length <= 80 && followUpReference.test(normalized));
+}
+
+// Only action forms: "pedidos parcialmente retirados" and "busca o pedido" are lookups.
+const pickupVerb = /\b(retir(a|ar|e|ei|amos|ou)|peg(a|ar|ue|uei|amos|ou)|busquei|buscamos|buscou|marc(a|ar|ei)\b.*\bretirad[oa]s?|marque\b.*\bretirad[oa]s?)\b/;
+const entryVerb = /\b(entrada|lanc(a|ar|o)|lance|jog(a|ar|ue)|coloc(a|ar)|coloque|poe|bota|marc(a|ar)|marque)\b/;
+const questionStart = /^(pedidos|itens|o que|oque|quais?|quanto|quantos|quantas|quando|tem|existe|alg(o|um|uma)|(me )?(mostr|list)\w*)\b/;
+const supplierOrderReference = /\b(pedidos?|negociac(ao|oes)|safisa|fornecedor)\b|\b(da|do|das|dos) \d{4,6}\b/;
+
+// "Retira tudo que está pronto", "já peguei os da 41361", "dá entrada no que
+// ficou pronto": picking up ready supplier items, in any wording. The agent
+// reads it and prepares the preview. "Kit pronto" is a product, not a state.
+export function mentionsReadyItems(message: string) {
+  return /\bpront[oa]s?\b/.test(withoutReadyProducts(message));
+}
+
+function withoutReadyProducts(message: string) {
+  return normalize(message).replace(/\b(kits?|conjuntos?) pront[oa]s?\b/g, "conjunto");
+}
+
+export function isReadyPickupRequest(message: string) {
+  const normalized = withoutReadyProducts(message);
+  if (questionStart.test(normalized) || /\b(falt\w*|cancel\w*|nao)\b/.test(normalized)) return false;
+  if (mentionsReadyItems(message) && (pickupVerb.test(normalized) || entryVerb.test(normalized))) return true;
+  return pickupVerb.test(normalized) && supplierOrderReference.test(normalized);
 }
 
 export function isOpenAnalysisQuestion(message: string) {
