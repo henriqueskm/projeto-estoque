@@ -5,6 +5,8 @@
 const supplierOrderIdPattern =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const negotiationNumberPattern = /^\d+$/;
+const weekStartPattern = /^\d{4}-\d{2}-\d{2}$/;
+const weeklySummaryUrl = "/estatisticas";
 
 function pushDataFromEvent(event) {
   if (!event.data) return null;
@@ -17,6 +19,13 @@ function pushDataFromEvent(event) {
     const data = payload.data && typeof payload.data === "object"
       ? payload.data
       : payload;
+
+    if (data.type === "WEEKLY_SUMMARY") {
+      if (typeof data.weekStart !== "string" || !weekStartPattern.test(data.weekStart) ||
+          !isNotificationText(data.title, 80) || !isNotificationText(data.body, 300) ||
+          (data.url !== undefined && data.url !== weeklySummaryUrl)) return null;
+      return { type: data.type, weekStart: data.weekStart, title: data.title, body: data.body, url: weeklySummaryUrl };
+    }
 
     if (
       (data.type !== "SAFISA_FULLY_READY" && data.type !== "SAFISA_ITEM_READY") ||
@@ -58,6 +67,9 @@ function safeNotificationUrl(value) {
 
   try {
     const url = new URL(value, self.location.origin);
+    if (url.origin === self.location.origin && url.pathname === weeklySummaryUrl && !url.search) {
+      return weeklySummaryUrl;
+    }
     if (url.origin !== self.location.origin || url.pathname !== "/pedidos") {
       return null;
     }
@@ -81,6 +93,20 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("push", (event) => {
   const data = pushDataFromEvent(event);
   if (!data) return;
+
+  if (data.type === "WEEKLY_SUMMARY") {
+    event.waitUntil(
+      self.registration.showNotification(data.title, {
+        body: data.body,
+        icon: "/icons/nk-app-icon-192.png",
+        badge: "/icons/nk-app-icon-192.png",
+        tag: `weekly-summary:${data.weekStart}`,
+        renotify: false,
+        data: { type: data.type, url: data.url },
+      }),
+    );
+    return;
+  }
 
   const itemReady = data.type === "SAFISA_ITEM_READY";
   event.waitUntil(

@@ -103,10 +103,19 @@ test("all Safisa server contracts, notifications, migrations and internal NK act
   const paths = [
     "app/safisa/actions.ts", "app/safisa/page.tsx", "lib/safisa-portal-data.ts", "lib/safisa-portal-types.ts",
     "lib/safisa-logical-attempt.ts", "lib/safisa-portal-readiness.ts", "lib/safisa-push-dispatch.ts",
-    "lib/firebase-push-client.ts", "public/sw.js", "app/(authenticated)/pedidos/actions.ts",
+    "lib/firebase-push-client.ts", "app/(authenticated)/pedidos/actions.ts",
     "supabase/migrations/20261006104415_safisa_item_ready_push_notifications.sql",
   ];
   for (const path of paths) assert.equal(read(path), baseline(path, contractsBase), path);
+  // The service worker may gain other notification types (weekly summary), but
+  // every original Safisa line must remain, unchanged and in the same order.
+  const workerLines = read("public/sw.js").replace(/\r\n/g, "\n").split("\n");
+  let workerIndex = 0;
+  for (const line of baseline("public/sw.js", contractsBase).replace(/\r\n/g, "\n").split("\n")) {
+    while (workerIndex < workerLines.length && workerLines[workerIndex] !== line) workerIndex += 1;
+    assert.ok(workerIndex < workerLines.length, `public/sw.js perdeu a linha original: ${line}`);
+    workerIndex += 1;
+  }
   // Existing migrations must stay byte-identical; new forward migrations are allowed.
   const sqlDiff = execFileSync("git", ["diff", "--diff-filter=DMR", contractsBase, "--", "supabase/migrations"], { encoding: "utf8" });
   assert.equal(sqlDiff, "");
