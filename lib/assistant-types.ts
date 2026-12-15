@@ -1,3 +1,4 @@
+import { parseAssistantReadyPickupBlock, type AssistantReadyPickupBlock } from "@/lib/assistant-ready-pickup-block";
 import type { PhysicalStockItemType, ConfigurationStockState } from "@/lib/stock-calculations";
 import type { CompatibleKitImageOption } from "@/lib/compatible-kit-images";
 import type { PurchaseRecommendationItem } from "@/lib/purchase-recommendation-types";
@@ -1244,6 +1245,7 @@ export type AssistantStructuredBlock =
   | AssistantSupplierOrderFinalizationResultBlock
   | AssistantMinimumStockPreviewBlock
   | AssistantMinimumStockResultBlock
+  | AssistantReadyPickupBlock
   | AssistantStatisticsBlock;
 
 const uuidPattern =
@@ -2720,6 +2722,8 @@ export function parseAssistantStructuredBlock(
       occurredAt: value.occurredAt as string | null, reference: value.reference as string | null,
       idempotentReplay: value.idempotentReplay, ...(value.refreshWarning ? { refreshWarning: true } : {}), actions };
   }
+
+  if (value.kind === "safisa_ready_pickup") return parseAssistantReadyPickupBlock(value);
 
   if (value.kind === "minimum_stock_preview" || value.kind === "minimum_stock_result") {
     return parseMinimumStockBlock(value);

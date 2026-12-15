@@ -35,6 +35,7 @@ const routeForPreview: Record<
   manual_stock_entry_preview: "stockEntry",
   manual_stock_output_preview: "manualStockOutput",
   assistant_action_preview: "supplierOrderPickup",
+  safisa_ready_pickup: "supplierOrderPickup",
 };
 
 export function hasOperationalConfirmationText(
