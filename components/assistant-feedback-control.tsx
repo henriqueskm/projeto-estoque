@@ -71,14 +71,15 @@ export function AssistantFeedbackControl({ messageId, question, answer, value, d
     }
   }
 
+  // Discreet: small, grey and faded until used; the chosen one keeps its color.
   const buttonClass = (active: boolean) =>
-    `nk-focus inline-flex size-10 items-center justify-center rounded-full border text-base transition disabled:opacity-50 ${
-      active ? "border-brand-charcoal bg-brand-charcoal" : "border-transparent hover:border-border-neutral hover:bg-white"
+    `nk-focus inline-flex size-8 items-center justify-center rounded-full text-[0.8rem] transition disabled:cursor-not-allowed ${
+      active ? "opacity-100" : value ? "opacity-20 grayscale hover:opacity-60" : "opacity-35 grayscale hover:opacity-80 hover:grayscale-0"
     }`;
 
   return (
-    <div className="mt-1 px-1">
-      <div className="flex items-center gap-1">
+    <div className="mt-0.5 px-0.5">
+      <div className="flex items-center">
         <button type="button" aria-label="Resposta útil" aria-pressed={value === "UP"}
           disabled={disabled || sending} onClick={() => void rate("UP")} className={buttonClass(value === "UP")}>
           <span aria-hidden="true">👍</span>
@@ -87,21 +88,20 @@ export function AssistantFeedbackControl({ messageId, question, answer, value, d
           disabled={disabled || sending} onClick={() => void rate("DOWN")} className={buttonClass(value === "DOWN")}>
           <span aria-hidden="true">👎</span>
         </button>
-        <span role="status" aria-live="polite" className="ml-1 text-xs font-semibold text-text-muted">
-          {failed ? "Não foi possível salvar. Tente de novo."
-            : value === "UP" ? "Obrigado!"
-              : value === "DOWN" && commentSent ? "Obrigado, anotado."
-                : value === "DOWN" ? "Obrigado. Quer dizer o que faltou?" : ""}
+        <span role="status" aria-live="polite" className="ml-1 text-[0.7rem] font-medium text-text-muted">
+          {failed ? "Não foi possível salvar."
+            : value === "DOWN" && commentSent ? "Anotado."
+              : value === "DOWN" ? "O que faltou? (opcional)" : ""}
         </span>
       </div>
       {value === "DOWN" && !commentSent ? (
-        <form className="mt-1 flex gap-2" onSubmit={(event) => { event.preventDefault(); void sendComment(); }}>
+        <form className="mt-0.5 flex max-w-sm gap-1.5" onSubmit={(event) => { event.preventDefault(); void sendComment(); }}>
           <label htmlFor={commentId} className="sr-only">O que faltou na resposta?</label>
           <input id={commentId} value={comment} maxLength={500} onChange={(event) => setComment(event.target.value)}
             placeholder="Ex.: faltou o saldo sem kit"
-            className="nk-focus min-h-10 min-w-0 flex-1 rounded-xl border border-border-neutral bg-white px-3 text-sm text-text-primary" />
+            className="nk-focus h-8 min-w-0 flex-1 rounded-lg border border-border-neutral bg-white px-2.5 text-xs text-text-primary" />
           <button type="submit" disabled={sending || !comment.trim()}
-            className="nk-focus min-h-10 rounded-xl bg-brand-charcoal px-3 text-sm font-black text-white disabled:opacity-50">
+            className="nk-focus h-8 rounded-lg border border-border-neutral bg-white px-2.5 text-xs font-bold text-text-primary disabled:opacity-40">
             Enviar
           </button>
         </form>
