@@ -40,6 +40,7 @@ export type AssistantConversationMessage = {
   followUpText?: string;
   structuredBlock?: AssistantStructuredBlock;
   restoredMediaReferences?: AssistantMediaReference[];
+  feedback?: "UP" | "DOWN";
 };
 
 export type AssistantSessionState = {
@@ -353,7 +354,8 @@ function parseMessage(value: unknown): AssistantConversationMessage | null {
         key !== "leadText" &&
         key !== "followUpText" &&
         key !== "structuredBlock" &&
-        key !== "restoredMediaReferences",
+        key !== "restoredMediaReferences" &&
+        key !== "feedback",
     ) ||
     typeof value.id !== "string" ||
     !uuidPattern.test(value.id) ||
@@ -381,6 +383,8 @@ function parseMessage(value: unknown): AssistantConversationMessage | null {
     (value.leadText !== undefined && !leadText) ||
     (value.followUpText !== undefined && !followUpText) ||
     mediaReferences === null ||
+    (value.feedback !== undefined &&
+      (value.role !== "assistant" || (value.feedback !== "UP" && value.feedback !== "DOWN"))) ||
     (value.role === "user" &&
       (structuredBlock !== undefined ||
         leadText !== null ||
@@ -400,6 +404,7 @@ function parseMessage(value: unknown): AssistantConversationMessage | null {
     ...(mediaReferences.length > 0
       ? { restoredMediaReferences: mediaReferences }
       : {}),
+    ...(value.feedback === "UP" || value.feedback === "DOWN" ? { feedback: value.feedback } : {}),
   };
 }
 
@@ -504,6 +509,7 @@ export function serializeAssistantSession(state: AssistantSessionState) {
           ...(message.followUpText
             ? { followUpText: message.followUpText.slice(0, assistantConversationalTextLimit) }
             : {}),
+          ...(message.feedback ? { feedback: message.feedback } : {}),
         };
       }
 
@@ -529,6 +535,7 @@ export function serializeAssistantSession(state: AssistantSessionState) {
         ...(restoredMediaReferences.length > 0
           ? { restoredMediaReferences }
           : {}),
+        ...(message.feedback ? { feedback: message.feedback } : {}),
       };
     });
   const base: PersistedAssistantSession = {

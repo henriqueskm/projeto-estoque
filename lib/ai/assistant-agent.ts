@@ -55,6 +55,7 @@ export const assistantReadViewCatalog = `Views disponíveis (PostgreSQL, schema 
 - pedido_itens(pedido_id, negociacao, posicao, codigo, codigo_comercial, descricao, modelo, pedido, retirado, cancelado, aguardando_retirada, lancado_no_estoque, aguardando_entrada, pronto_no_fornecedor)
 - compatibilidade_reparo(servo_codigo, servo_modelo, reparo_codigo, reparo_descricao)
 - aplicacoes_veiculos(marca, categoria, veiculo, tipo_aplicacao, kit_codigo, servo, codigo_comercial, observacao)
+- avaliacoes(data, avaliado_em, usuario, nota[BOA|RUIM], pergunta, resposta, comentario): notas 👍/👎 que os usuários deram às respostas da Assistente.
 Datas: data e mes já estão no horário de São Paulo. Máximo de 200 linhas por consulta: agregue com group by/sum/count.`;
 
 const stockKinds = ["SERVO", "INSTALLATION_KIT", "REPAIR_KIT", "LOOSE_PART", "CAIXA_COMPLETA", "KIT_PRONTO"] as const;

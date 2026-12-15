@@ -25,6 +25,7 @@ import {
   SendIcon,
 } from "@/components/icons";
 import { AssistantMessageContent } from "@/components/assistant-message-content";
+import { AssistantFeedbackControl } from "@/components/assistant-feedback-control";
 import { AssistantLiveProgress } from "@/components/assistant-live-progress";
 import { AssistantAttentionSummaryView } from "@/components/assistant-attention-summary";
 import { AssistantCameraCapture } from "@/components/assistant-camera-capture";
@@ -1527,7 +1528,8 @@ export function AssistantHome({
               aria-relevant="additions text"
               className="mx-auto flex w-full max-w-3xl flex-col gap-4"
             >
-              {messages.map((chatMessage) => {
+              {messages.map((chatMessage, messageIndex) => {
+                const previousMessage = messageIndex > 0 ? messages[messageIndex - 1] : null;
                 const isStructured =
                   chatMessage.role === "assistant" &&
                   (Boolean(chatMessage.structuredBlock) ||
@@ -1737,6 +1739,20 @@ export function AssistantHome({
                         </div>
                       ) : null}
                     </article>
+                    {previousMessage?.role === "user" ? (
+                      <AssistantFeedbackControl
+                        messageId={chatMessage.id}
+                        question={previousMessage.content}
+                        answer={chatMessage.content}
+                        value={chatMessage.feedback}
+                        disabled={!isHydrated}
+                        onRated={(rating) => {
+                          setMessages((current) => current.map((message) => message.id === chatMessage.id
+                            ? { ...message, feedback: rating }
+                            : message));
+                        }}
+                      />
+                    ) : null}
                   </section>
                 );
               })}
