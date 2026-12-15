@@ -43,6 +43,9 @@ import type {
   AssistantConfigurationDisassemblyPreviewBlock,
   AssistantConfigurationDisassemblyResultBlock,
   AssistantConfigurationDisassemblySelection,
+  AssistantMinimumStockLine,
+  AssistantMinimumStockPreviewBlock,
+  AssistantMinimumStockResultBlock,
   AssistantSupplierOrderFinalizationPreviewBlock,
   AssistantSupplierOrderFinalizationResultBlock,
   AssistantSupplierOrderPhotoPreviewBlock,
@@ -2942,6 +2945,92 @@ function ConfigurationDisassemblyResult({ block }: { block: AssistantConfigurati
   </div>;
 }
 
+function MinimumStockLineHeader({ line }: { line: AssistantMinimumStockLine }) {
+  const code = line.aliases.length ? line.aliases.join(" / ") : line.displayCode;
+  return <div className="min-w-0">
+    <p className="text-sm font-black text-text-primary"><span className="text-text-muted">Cód.</span> {code}</p>
+    <p className="text-xs font-semibold text-text-muted">{line.typeLabel}{line.description ? ` · ${line.description}` : ""}</p>
+  </div>;
+}
+
+function MinimumStockPreview({ block, disabled, confirming, onConfirm, onCancel, onPromptSelect }: {
+  block: AssistantMinimumStockPreviewBlock;
+  disabled: boolean;
+  confirming: boolean;
+  onConfirm?: (block: AssistantMinimumStockPreviewBlock) => void;
+  onCancel?: (block: AssistantMinimumStockPreviewBlock) => void;
+  onPromptSelect?: (prompt: string) => void;
+}) {
+  const [locallyExpired, setLocallyExpired] = useState(false);
+  useEffect(() => {
+    if (block.state !== "pending" || !block.expiresAt) return;
+    const timeout = window.setTimeout(() => setLocallyExpired(true), Math.max(Date.parse(block.expiresAt) - Date.now(), 0));
+    return () => window.clearTimeout(timeout);
+  }, [block.expiresAt, block.state]);
+  const expired = block.state === "expired" || locallyExpired;
+  return <div className="min-w-0">
+    <p className="text-[0.65rem] font-black tracking-[0.12em] text-brand-gold-ink uppercase">Ajuste de estoque mínimo</p>
+    <h3 className="text-base font-black text-text-primary sm:text-lg">{expired ? "Prévia expirada" : block.title}</h3>
+    <p className="mt-1 text-xs font-semibold text-text-muted sm:text-sm">{expired ? "Gere uma nova prévia com os valores atuais." : block.message}</p>
+    <div className="mt-3 space-y-2">
+      {block.lines.map((line) => <article key={`${line.kind}-${line.targetId}`} className="rounded-xl border border-amber-200 bg-amber-50/40 p-3">
+        <MinimumStockLineHeader line={line} />
+        <div className="mt-3 grid grid-cols-3 gap-1.5">
+          <PickupMetric label="Estoque atual" value={line.currentStock} />
+          <PickupMetric label="Mínimo agora" value={line.minimumBefore} />
+          <PickupMetric label="Novo mínimo" value={line.minimumAfter} emphasis />
+        </div>
+      </article>)}
+    </div>
+    <p className="mt-3 text-xs font-semibold text-text-muted">O saldo não muda. O mínimo só define quando o item aparece como estoque baixo.</p>
+    {expired ? <button type="button" disabled={disabled || !onPromptSelect} onClick={() => onPromptSelect?.(block.regeneratePrompt)}
+      className="nk-focus mt-4 min-h-11 rounded-xl bg-brand-charcoal px-4 text-sm font-black text-white disabled:opacity-50">Gerar nova prévia</button>
+      : <>
+        {confirming ? <p role="status" aria-live="polite" className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-black text-amber-950">Salvando o novo mínimo. Não feche esta tela.</p> : null}
+        <div className="mt-4 grid grid-cols-2 gap-2">
+        <button type="button" disabled={disabled || confirming || block.state !== "pending" || !block.proposalToken || !onConfirm}
+          aria-busy={confirming} onClick={() => onConfirm?.(block)}
+          className="nk-focus min-h-11 rounded-xl bg-brand-charcoal px-3 text-sm font-black text-white hover:bg-brand-charcoal-soft disabled:cursor-not-allowed disabled:opacity-50">
+          {confirming ? "Salvando..." : block.confirmLabel}
+        </button>
+        <button type="button" disabled={disabled || confirming || block.state !== "pending" || !onCancel} onClick={() => onCancel?.(block)}
+          className="nk-focus min-h-11 rounded-xl border border-border-neutral bg-white px-3 text-sm font-black text-text-primary disabled:opacity-50">{block.cancelLabel}</button>
+        </div>
+      </>}
+  </div>;
+}
+
+function MinimumStockResult({ block }: { block: AssistantMinimumStockResultBlock }) {
+  const tone = block.outcome === "success" ? "border-emerald-200 bg-emerald-50/55"
+    : block.outcome === "partial" ? "border-amber-200 bg-amber-50/55"
+      : block.outcome === "cancelled" ? "border-border-neutral bg-white" : "border-red-200 bg-red-50/45";
+  const statusLabel = { changed: "Alterado", unchanged: "Já estava assim", failed: "Não alterado" } as const;
+  return <div className="min-w-0">
+    <div className={`rounded-xl border p-3 ${tone}`}>
+      <p className="text-[0.65rem] font-black tracking-[0.12em] text-brand-gold-ink uppercase">Resultado da ação</p>
+      <h3 className="text-base font-black text-text-primary sm:text-lg">{block.title}</h3>
+      <p className="mt-1 text-sm font-semibold text-text-muted">{block.message}</p>
+      {block.refreshWarning ? <p role="status" className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-2 py-1.5 text-xs font-bold text-amber-950">A alteração foi salva; a atualização visual pode exigir recarregar a página.</p> : null}
+    </div>
+    {block.lines.length ? <div className="mt-3 space-y-2">
+      {block.lines.map((line) => <article key={`${line.kind}-${line.targetId}`} className="rounded-xl border border-border-neutral bg-white p-3">
+        <div className="flex items-start justify-between gap-2">
+          <MinimumStockLineHeader line={line} />
+          <span className={`shrink-0 rounded-full px-2 py-1 text-[0.62rem] font-black uppercase ${line.status === "failed" ? "bg-red-100 text-red-900" : "bg-emerald-100 text-emerald-900"}`}>{statusLabel[line.status]}</span>
+        </div>
+        {line.status === "failed"
+          ? <p className="mt-2 text-xs font-semibold text-red-900">{line.error}</p>
+          : <div className="mt-3 grid grid-cols-2 gap-1.5">
+            <PickupMetric label="Mínimo antes" value={line.minimumBefore} />
+            <PickupMetric label="Mínimo agora" value={line.minimumAfter} emphasis />
+          </div>}
+      </article>)}
+    </div> : null}
+    {block.actions.length ? <div className="mt-4 flex flex-wrap gap-2">{block.actions.map((action) => action.kind === "link" ? <Link key={`${action.label}-${action.href}`} href={action.href}
+      className="nk-focus inline-flex min-h-11 items-center rounded-xl border border-border-neutral bg-white px-3 text-sm font-black text-text-primary">{action.label}</Link> : null)}</div> : null}
+  </div>;
+}
+
 function SupplierOrderFinalizationPreview({ block, disabled, confirming, onConfirm, onCancel, onPromptSelect }: {
   block: AssistantSupplierOrderFinalizationPreviewBlock;
   disabled: boolean;
@@ -3166,6 +3255,9 @@ export function AssistantStructuredBlockView({
   onConfigurationDisassemblyConfirm,
   onConfigurationDisassemblyCancel,
   confirmingConfigurationDisassembly = false,
+  onMinimumStockConfirm,
+  onMinimumStockCancel,
+  confirmingMinimumStock = false,
   onSupplierOrderFinalizationConfirm,
   onSupplierOrderFinalizationCancel,
   confirmingSupplierOrderFinalization = false,
@@ -3210,6 +3302,9 @@ export function AssistantStructuredBlockView({
   onConfigurationDisassemblyConfirm?: (block: AssistantConfigurationDisassemblyPreviewBlock) => void;
   onConfigurationDisassemblyCancel?: (block: AssistantConfigurationDisassemblyPreviewBlock) => void;
   confirmingConfigurationDisassembly?: boolean;
+  onMinimumStockConfirm?: (block: AssistantMinimumStockPreviewBlock) => void;
+  onMinimumStockCancel?: (block: AssistantMinimumStockPreviewBlock) => void;
+  confirmingMinimumStock?: boolean;
   onSupplierOrderFinalizationConfirm?: (block: AssistantSupplierOrderFinalizationPreviewBlock) => void;
   onSupplierOrderFinalizationCancel?: (block: AssistantSupplierOrderFinalizationPreviewBlock) => void;
   confirmingSupplierOrderFinalization?: boolean;
@@ -3246,6 +3341,11 @@ export function AssistantStructuredBlockView({
         onConfirm={onConfigurationDisassemblyConfirm} onCancel={onConfigurationDisassemblyCancel} onPromptSelect={onPromptSelect} />;
     case "configuration_disassembly_result":
       return <ConfigurationDisassemblyResult block={block} />;
+    case "minimum_stock_preview":
+      return <MinimumStockPreview block={block} disabled={disabled} confirming={confirmingMinimumStock}
+        onConfirm={onMinimumStockConfirm} onCancel={onMinimumStockCancel} onPromptSelect={onPromptSelect} />;
+    case "minimum_stock_result":
+      return <MinimumStockResult block={block} />;
     case "supplier_order_finalization_preview":
       return <SupplierOrderFinalizationPreview block={block} disabled={disabled} confirming={confirmingSupplierOrderFinalization}
         onConfirm={onSupplierOrderFinalizationConfirm} onCancel={onSupplierOrderFinalizationCancel} onPromptSelect={onPromptSelect} />;

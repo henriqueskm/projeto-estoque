@@ -82,6 +82,7 @@ import {
   createAssistantConfigurationDisassemblyPreview,
   createAssistantConfigurationDisassemblyPreviewFromSelection,
 } from "@/lib/assistant-configuration-disassembly";
+import { createAssistantMinimumStockPreview } from "@/lib/assistant-minimum-stock";
 import { createAssistantSupplierOrderFinalizationPreview } from "@/lib/assistant-supplier-order-finalization";
 import { routePurchaseRecommendationQuestion } from "@/lib/ai/purchase-recommendation-routing";
 import { buildAssistantCapabilityHelp } from "@/lib/ai/assistant-capabilities";
@@ -566,6 +567,14 @@ export async function buildAssistantAgentProposal(
       return createAssistantConfigurationAssemblyPreview({ quantity: first.quantity, targetQuery: first.targetQuery }, context);
     case "DISASSEMBLY":
       return createAssistantConfigurationDisassemblyPreview({ quantity: first.quantity, targetQuery: first.targetQuery }, context);
+    case "MINIMUM":
+      // Same rule as outbound: a servo model alone means the item, not a box.
+      return createAssistantMinimumStockPreview(lines.map((line) => ({
+        targetQuery: line.targetQuery,
+        minimumStock: line.quantity,
+        requestedIdentity: line.requestedIdentity === null && extractServoModelCandidate(line.targetQuery)
+          ? "ITEM" as const : line.requestedIdentity,
+      })), context);
   }
 }
 

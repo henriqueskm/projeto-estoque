@@ -284,12 +284,14 @@ function sanitizeStructuredBlock(
     case "manual_stock_output_preview":
     case "configuration_assembly_preview":
     case "configuration_disassembly_preview":
+    case "minimum_stock_preview":
       return { block: expireStockEntryPreview(block), mediaReferences: [] };
     case "supplier_order_stock_entry_result":
     case "manual_stock_entry_result":
     case "manual_stock_output_result":
     case "configuration_assembly_result":
     case "configuration_disassembly_result":
+    case "minimum_stock_result":
     case "supplier_order_finalization_result":
       return { block, mediaReferences: [] };
     case "assistant_action_result":

@@ -69,6 +69,8 @@ import {
   type AssistantConfigurationDisassemblySelection,
   type AssistantConfigurationDisassemblyPreviewBlock,
   type AssistantConfigurationDisassemblyResultBlock,
+  type AssistantMinimumStockPreviewBlock,
+  type AssistantMinimumStockResultBlock,
   type AssistantSupplierOrderFinalizationPreviewBlock,
   type AssistantSupplierOrderFinalizationResultBlock,
 } from "@/lib/assistant-types";
@@ -225,6 +227,8 @@ export function AssistantHome({
     useState<string | null>(null);
   const [confirmingSupplierOrderFinalizationMessageId, setConfirmingSupplierOrderFinalizationMessageId] =
     useState<string | null>(null);
+  const [confirmingMinimumStockMessageId, setConfirmingMinimumStockMessageId] =
+    useState<string | null>(null);
   const shouldRestoreFocusRef = useRef(false);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const newConversationReturnFocusRef = useRef<HTMLElement | null>(null);
@@ -254,6 +258,7 @@ export function AssistantHome({
       confirmingStockOutputMessageId ||
       confirmingConfigurationAssemblyMessageId ||
       confirmingConfigurationDisassemblyMessageId ||
+      confirmingMinimumStockMessageId ||
       confirmingSupplierOrderFinalizationMessageId,
   );
   const canSubmit =
@@ -1230,6 +1235,57 @@ export function AssistantHome({
     window.requestAnimationFrame(() => textareaRef.current?.focus());
   }
 
+  function replaceMinimumStockPreview(messageId: string, block: AssistantMinimumStockResultBlock) {
+    setMessages((current) => current.map((message) => message.id === messageId
+      ? { ...message, content: block.message, structuredBlock: block, leadText: undefined, followUpText: undefined, restoredMediaReferences: undefined }
+      : message));
+  }
+
+  async function handleMinimumStockConfirmation(messageId: string, block: AssistantMinimumStockPreviewBlock) {
+    if (actionInFlightRef.current || requestInFlightRef.current || isInteractionLocked ||
+      block.state !== "pending" || !block.proposalToken) return;
+    actionInFlightRef.current = true;
+    setConfirmingMinimumStockMessageId(messageId);
+    setIsPending(true);
+    setFeedback(null);
+    try {
+      const response = await fetch("/api/assistant/actions/minimum-stock", {
+        method: "POST", credentials: "same-origin", cache: "no-store",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ proposalToken: block.proposalToken }),
+      });
+      const body: unknown = await response.json().catch(() => null);
+      const record = body && typeof body === "object" && !Array.isArray(body) ? body as Record<string, unknown> : null;
+      const parsed = parseAssistantStructuredBlock(record?.block);
+      if (!response.ok || !parsed || parsed.kind !== "minimum_stock_result") {
+        throw new Error("invalid_minimum_stock_result");
+      }
+      replaceMinimumStockPreview(messageId, parsed);
+      if (parsed.outcome === "success" || parsed.outcome === "partial") startStockRefresh(() => router.refresh());
+    } catch {
+      replaceMinimumStockPreview(messageId, {
+        kind: "minimum_stock_result", action: "minimum_stock", outcome: "error",
+        title: "Resultado não confirmado", message: "Não foi possível confirmar o resultado. Confira o Estoque antes de tentar novamente.",
+        lines: [], actions: [{ kind: "link", label: "Abrir Estoque", href: "/estoque" }],
+      });
+    } finally {
+      actionInFlightRef.current = false;
+      setConfirmingMinimumStockMessageId(null);
+      shouldRestoreFocusRef.current = true;
+      setIsPending(false);
+    }
+  }
+
+  function handleMinimumStockCancellation(messageId: string, block: AssistantMinimumStockPreviewBlock) {
+    if (actionInFlightRef.current || isInteractionLocked || block.state !== "pending") return;
+    replaceMinimumStockPreview(messageId, {
+      kind: "minimum_stock_result", action: "minimum_stock", outcome: "cancelled",
+      title: "Prévia cancelada", message: "Nenhum estoque mínimo foi alterado.", lines: [], actions: [],
+    });
+    shouldRestoreFocusRef.current = true;
+    window.requestAnimationFrame(() => textareaRef.current?.focus());
+  }
+
   function replaceSupplierOrderFinalizationPreview(
     messageId: string,
     block: AssistantSupplierOrderFinalizationResultBlock,
@@ -1622,6 +1678,13 @@ export function AssistantHome({
                             handleConfigurationDisassemblyCancellation(chatMessage.id, block);
                           }}
                           confirmingConfigurationDisassembly={confirmingConfigurationDisassemblyMessageId === chatMessage.id}
+                          onMinimumStockConfirm={(block) => {
+                            void handleMinimumStockConfirmation(chatMessage.id, block);
+                          }}
+                          onMinimumStockCancel={(block) => {
+                            handleMinimumStockCancellation(chatMessage.id, block);
+                          }}
+                          confirmingMinimumStock={confirmingMinimumStockMessageId === chatMessage.id}
                           onSupplierOrderFinalizationConfirm={(block) => {
                             void handleSupplierOrderFinalizationConfirmation(chatMessage.id, block);
                           }}

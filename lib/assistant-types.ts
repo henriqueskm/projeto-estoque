@@ -1103,6 +1103,56 @@ export type AssistantActionResultPrompt = {
   prompt: string;
 };
 
+export type AssistantMinimumStockLine = {
+  kind: "ITEM" | "CONFIGURATION";
+  targetId: string;
+  displayCode: string;
+  aliases: string[];
+  typeLabel: string;
+  description: string;
+  currentStock: number;
+  minimumBefore: number;
+  minimumAfter: number;
+};
+
+export type AssistantMinimumStockPreviewBlock = {
+  kind: "minimum_stock_preview";
+  action: "minimum_stock";
+  state: "pending" | "expired" | "cancelled";
+  title: string;
+  message: string;
+  proposalToken: string | null;
+  expiresAt: string | null;
+  lines: AssistantMinimumStockLine[];
+  confirmLabel: "Confirmar mínimo";
+  cancelLabel: "Cancelar";
+  regeneratePrompt: string;
+};
+
+export type AssistantMinimumStockResultLine = AssistantMinimumStockLine & {
+  status: "changed" | "unchanged" | "failed";
+  error: string | null;
+};
+
+export type AssistantMinimumStockResultBlock = {
+  kind: "minimum_stock_result";
+  action: "minimum_stock";
+  outcome: "success" | "partial" | "error" | "cancelled" | "expired";
+  title: string;
+  message: string;
+  lines: AssistantMinimumStockResultLine[];
+  refreshWarning?: boolean;
+  actions: Array<AssistantActionResultLink | AssistantActionResultPrompt>;
+};
+
+export type AssistantMinimumStockConfirmationResult = {
+  block: AssistantMinimumStockResultBlock;
+  contextSupplierOrderId: null;
+  contextSupplierOrderCatalogCode: null;
+};
+
+export const assistantMinimumStockMaxLines = 30;
+
 export type AssistantSupplierOrderPickupResultBlock = {
   kind: "assistant_action_result";
   action: "supplier_order_pickup";
@@ -1192,6 +1242,8 @@ export type AssistantStructuredBlock =
   | AssistantConfigurationDisassemblyResultBlock
   | AssistantSupplierOrderFinalizationPreviewBlock
   | AssistantSupplierOrderFinalizationResultBlock
+  | AssistantMinimumStockPreviewBlock
+  | AssistantMinimumStockResultBlock
   | AssistantStatisticsBlock;
 
 const uuidPattern =
@@ -2425,6 +2477,62 @@ function parseOperationalPreviewBase(
   };
 }
 
+function parseMinimumStockLine(value: unknown): AssistantMinimumStockLine | null {
+  if (!isRecord(value) || (value.kind !== "ITEM" && value.kind !== "CONFIGURATION") ||
+    typeof value.targetId !== "string" || !uuidPattern.test(value.targetId) ||
+    typeof value.displayCode !== "string" || !value.displayCode.trim() || value.displayCode.length > 80 ||
+    !Array.isArray(value.aliases) || value.aliases.length > 10 ||
+    !value.aliases.every((alias) => typeof alias === "string" && alias.trim() && alias.length <= 80) ||
+    typeof value.typeLabel !== "string" || !value.typeLabel.trim() || value.typeLabel.length > 60 ||
+    typeof value.description !== "string" || value.description.length > 300 ||
+    !isNonnegativeInteger(value.currentStock) || !isNonnegativeInteger(value.minimumBefore) ||
+    !isNonnegativeInteger(value.minimumAfter)) return null;
+  return { kind: value.kind, targetId: value.targetId, displayCode: value.displayCode.trim(),
+    aliases: (value.aliases as string[]).map((alias) => alias.trim()), typeLabel: value.typeLabel.trim(),
+    description: value.description.trim(), currentStock: value.currentStock,
+    minimumBefore: value.minimumBefore, minimumAfter: value.minimumAfter };
+}
+
+function parseMinimumStockBlock(value: Record<string, unknown>): AssistantMinimumStockPreviewBlock | AssistantMinimumStockResultBlock | null {
+  if (value.action !== "minimum_stock" || typeof value.title !== "string" || !value.title.trim() || value.title.length > 120 ||
+    typeof value.message !== "string" || !value.message.trim() || value.message.length > 600 ||
+    !Array.isArray(value.lines) || value.lines.length > assistantMinimumStockMaxLines) return null;
+  if (value.kind === "minimum_stock_preview") {
+    const pending = value.state === "pending";
+    const lines = value.lines.map(parseMinimumStockLine);
+    if (!["pending", "expired", "cancelled"].includes(String(value.state)) || !lines.length ||
+      lines.some((line) => !line) ||
+      (pending
+        ? typeof value.proposalToken !== "string" || value.proposalToken.length > 4096 ||
+          !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(value.proposalToken) ||
+          typeof value.expiresAt !== "string" || Number.isNaN(Date.parse(value.expiresAt))
+        : value.proposalToken !== null || value.expiresAt !== null) ||
+      value.confirmLabel !== "Confirmar mínimo" || value.cancelLabel !== "Cancelar" ||
+      typeof value.regeneratePrompt !== "string" || !value.regeneratePrompt.trim() ||
+      value.regeneratePrompt.length > assistantMessageMaxLength) return null;
+    return { kind: "minimum_stock_preview", action: "minimum_stock",
+      state: value.state as AssistantMinimumStockPreviewBlock["state"], title: value.title.trim(),
+      message: value.message.trim(), proposalToken: pending ? value.proposalToken as string : null,
+      expiresAt: pending ? value.expiresAt as string : null, lines: lines as AssistantMinimumStockLine[],
+      confirmLabel: "Confirmar mínimo", cancelLabel: "Cancelar", regeneratePrompt: value.regeneratePrompt.trim() };
+  }
+  if (value.kind !== "minimum_stock_result") return null;
+  const actions = parseStockEntryResultActions(value.actions);
+  const lines = value.lines.map((raw) => {
+    const line = parseMinimumStockLine(raw);
+    if (!line || !isRecord(raw) || !["changed", "unchanged", "failed"].includes(String(raw.status)) ||
+      (raw.error !== null && (typeof raw.error !== "string" || raw.error.length > 300))) return null;
+    return { ...line, status: raw.status as AssistantMinimumStockResultLine["status"], error: raw.error as string | null };
+  });
+  if (!["success", "partial", "error", "cancelled", "expired"].includes(String(value.outcome)) || !actions ||
+    lines.some((line) => !line) ||
+    (value.refreshWarning !== undefined && typeof value.refreshWarning !== "boolean")) return null;
+  return { kind: "minimum_stock_result", action: "minimum_stock",
+    outcome: value.outcome as AssistantMinimumStockResultBlock["outcome"], title: value.title.trim(),
+    message: value.message.trim(), lines: lines as AssistantMinimumStockResultLine[],
+    ...(value.refreshWarning ? { refreshWarning: true } : {}), actions };
+}
+
 export function parseAssistantStructuredBlock(
   value: unknown,
 ): AssistantStructuredBlock | null {
@@ -2611,6 +2719,10 @@ export function parseAssistantStructuredBlock(
       installationKitStockAfter: value.installationKitStockAfter as number | null,
       occurredAt: value.occurredAt as string | null, reference: value.reference as string | null,
       idempotentReplay: value.idempotentReplay, ...(value.refreshWarning ? { refreshWarning: true } : {}), actions };
+  }
+
+  if (value.kind === "minimum_stock_preview" || value.kind === "minimum_stock_result") {
+    return parseMinimumStockBlock(value);
   }
 
   if (value.kind === "configuration_disassembly_preview") {
