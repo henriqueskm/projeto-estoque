@@ -55,7 +55,7 @@ test("a nota fica salva na conversa restaurada, só em respostas", () => {
 });
 
 test("migration: um voto por usuário e mensagem, sem apagar, e view para a Assistente", () => {
-  const sql = readFileSync(new URL("../supabase/migrations/20261215020000_assistant_feedback.sql", import.meta.url), "utf8");
+  const sql = readFileSync(new URL("../supabase/migrations/20261215012559_assistant_feedback.sql", import.meta.url), "utf8");
   assert.match(sql, /unique \(user_id, message_id\)/);
   assert.match(sql, /enable row level security/);
   assert.doesNotMatch(sql, /grant[^;]*delete/i);
