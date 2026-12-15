@@ -29,6 +29,12 @@ import {
   loadManualStockOutputTargetsByIds,
   resolveManualStockOutputTargets,
 } from "@/lib/assistant-stock-output-data";
+import {
+  isCatalogTarget,
+  loadBundleMovements,
+  stockFlowIdentityKey,
+  toStockFlowRpcLine,
+} from "@/lib/assistant-stock-flow-targets";
 import { loadConfigurationDisassemblyTargetsByServoId } from "@/lib/assistant-configuration-disassembly-data";
 import { createClient } from "@/lib/supabase/server";
 import { normalizeServoModel } from "@/lib/servo-model-search";
@@ -84,7 +90,7 @@ export function createManualStockOutputAmbiguity(quantity: number, targetQuery: 
 }
 
 function createTargetClarification(quantity: number, targets: AssistantStockOutputTarget[]): AssistantChatSuccess {
-  const visibleTargets = targets.slice(0, 5);
+  const visibleTargets = targets.filter(isCatalogTarget).slice(0, 5);
   const block: AssistantClarificationBlock = {
     kind: "assistant_clarification", title: "Qual Servo com kit deseja selecionar?",
     message: targets.length > visibleTargets.length
@@ -232,7 +238,7 @@ async function createPreviewForTarget(
       return createLooseServoDisassemblySuggestion(supabase, target, quantity);
     }
     return answer(errorBlock("Estoque insuficiente",
-      `O Cód. ${target.displayCode} possui ${target.availableStock} unidade${target.availableStock === 1 ? "" : "s"} disponível${target.availableStock === 1 ? "" : "eis"}. Nenhuma saída foi executada.`));
+      `O Cód. ${target.displayCode} possui ${target.availableStock} unidade${target.availableStock === 1 ? "" : "s"} ${target.availableStock === 1 ? "disponível" : "disponíveis"}. Nenhuma saída foi executada.${target.kind === "BUNDLE_CODE" ? " Para montar um kit pronto, use a tela Estoque." : ""}`));
   }
   if (projection.autoAssembledQuantity > 0) {
     return createConfigurationAssemblySuggestion(target, quantity);
@@ -294,6 +300,18 @@ function toOutboundCatalogOption(
       itemType,
       model: null,
       balance: target.currentStock,
+    };
+  }
+
+  if (target.kind === "BUNDLE_CODE") {
+    return {
+      kind: "BUNDLE_CODE",
+      bundleCodeId: target.targetId,
+      bundleId: target.targetId,
+      code: target.displayCode,
+      description: target.description,
+      readyBalance: target.currentStock,
+      aliases: target.aliases,
     };
   }
 
@@ -417,7 +435,7 @@ function createOutputBatchTargetClarification(
   index: number,
   targets: AssistantStockOutputTarget[],
 ): AssistantChatSuccess {
-  const visibleTargets = targets.slice(0, 5);
+  const visibleTargets = targets.filter(isCatalogTarget).slice(0, 5);
   const block: AssistantClarificationBlock = {
     kind: "assistant_clarification",
     title: `Defina o produto do item ${index + 1}`,
@@ -495,7 +513,7 @@ async function createManualStockOutputBatchPreview(
   const consolidatedLines = consolidateResolvedManualStockLines(lines.map((line, index) => {
     const target = resolvedTargets[index];
     return {
-      identityKey: target.kind === "COMMERCIAL_CODE" ? `CONFIG:${target.configurationId ?? target.targetId}` : `ITEM:${target.targetId}`,
+      identityKey: stockFlowIdentityKey(target),
       target,
       quantity: line.quantity,
     };
@@ -541,6 +559,10 @@ async function createManualStockOutputBatchPreview(
           autoAssembledQuantity: 0,
         },
       };
+    }
+    if (target.kind === "BUNDLE_CODE") {
+      return { target, quantity,
+        projection: { estimatedStockAfter: target.currentStock - quantity, autoAssembledQuantity: 0 } };
     }
     const projection = commercialProjectionById.get(target.targetId);
     const autoAssembledQuantity = projection?.autoAssembledQuantity ?? 0;
@@ -677,9 +699,7 @@ export async function confirmAssistantManualStockOutput(proposalToken: string): 
   const existingBatch = await supabase.from("movement_batches").select("id")
     .eq("user_id", userId).eq("idempotency_key", payload.idempotencyKey).maybeSingle();
   const { data, error } = await supabase.rpc("stock_outbound_items", {
-    p_lines: payload.lines.map((line) => line.kind === "ITEM"
-      ? { kind: "ITEM", item_id: line.targetId, quantity: line.quantity }
-      : { kind: "COMMERCIAL_CODE", commercial_code_id: line.targetId, quantity: line.quantity }),
+    p_lines: payload.lines.map(toStockFlowRpcLine),
     p_idempotency_key: payload.idempotencyKey,
     p_description: ASSISTANT_MANUAL_STOCK_OUTPUT_DESCRIPTION,
     p_allow_auto_assembly: false,
@@ -721,11 +741,12 @@ export async function confirmAssistantManualStockOutput(proposalToken: string): 
     const before = await loadManualStockOutputTargetsByIds(supabase, payload.lines);
     const targets = payload.lines.map((line) => before.targets.get(`${line.kind}:${line.targetId}`));
     if (before.failed || targets.some((target) => !target)) throw new Error("refresh_target_failed");
-    const [stockMovementsResult, configurationMovementsResult] = await Promise.all([
+    const [stockMovementsResult, configurationMovementsResult, bundleMovements] = await Promise.all([
       supabase.from("stock_movements").select("item_id, quantity_change, quantity_before, quantity_after, created_at").eq("batch_id", batchId),
       supabase.from("configuration_stock_movements").select("configuration_id, quantity_change, quantity_before, quantity_after, created_at").eq("batch_id", batchId),
+      loadBundleMovements(supabase, batchId, payload.lines),
     ]);
-    if (stockMovementsResult.error || configurationMovementsResult.error) throw new Error("refresh_failed");
+    if (stockMovementsResult.error || configurationMovementsResult.error || !bundleMovements) throw new Error("refresh_failed");
     const stockMovements = (stockMovementsResult.data ?? []) as MovementRow[];
     const configurationMovements = (configurationMovementsResult.data ?? []) as MovementRow[];
     block.lines = payload.lines.map((line, index) => {
@@ -737,6 +758,12 @@ export async function confirmAssistantManualStockOutput(proposalToken: string): 
           outputQuantity: line.quantity, previousStock: movement.quantity_before, currentStock: movement.quantity_after,
           autoAssembledQuantity: 0 };
       }
+      if (line.kind === "BUNDLE_CODE") {
+        const movement = bundleMovements.get(line.targetId);
+        if (!movement || movement.quantity_change !== -line.quantity) throw new Error("refresh_mismatch");
+        return { target, outputQuantity: line.quantity, previousStock: movement.quantity_before,
+          currentStock: movement.quantity_after, autoAssembledQuantity: 0 };
+      }
       const movements = configurationMovements.filter((row) => row.configuration_id === target.configurationId);
       const outbound = movements.find((row) => row.quantity_change === -line.quantity);
       const assembly = movements.find((row) => row.quantity_change > 0);
@@ -746,7 +773,7 @@ export async function confirmAssistantManualStockOutput(proposalToken: string): 
         previousStock: assembly?.quantity_before ?? outbound.quantity_before, currentStock: outbound.quantity_after,
         autoAssembledQuantity };
     });
-    block.occurredAt = [...stockMovements, ...configurationMovements][0]?.created_at ?? null;
+    block.occurredAt = [...stockMovements, ...configurationMovements, ...bundleMovements.values()][0]?.created_at ?? null;
   } catch {
     block.refreshWarning = true;
     block.message += " A operação foi concluída, mas os detalhes não puderam ser atualizados agora.";

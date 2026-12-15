@@ -155,7 +155,7 @@ export type AssistantAgentToolName = (typeof assistantAgentTools)[number]["name"
 export const assistantAgentProposalTool = {
   type: "function",
   name: "preparar_operacao",
-  description: "Prepara a PRÉVIA de uma operação para o usuário conferir e confirmar no app (nada é gravado agora). Use só quando o usuário pedir claramente para dar entrada, dar saída, montar, desmontar ou mudar o estoque mínimo, com códigos e números conhecidos (confirme os códigos com as consultas antes, se tiver dúvida). ENTRADA/SAIDA aceitam várias linhas; MONTAGEM/DESMONTAGEM aceitam uma linha com o código da Caixa completa (ex.: 2A). MINIMO aceita várias linhas e quantidade = NOVO estoque mínimo (0 tira o alerta); não muda o saldo. alvo: ITEM = item físico avulso (servo sem kit, kit, reparo, peça); CAIXA_COMPLETA = código comercial (servo com kit); NAO_INFORMADO quando o usuário não disse.",
+  description: "Prepara a PRÉVIA de uma operação para o usuário conferir e confirmar no app (nada é gravado agora). Use só quando o usuário pedir claramente para dar entrada, dar saída, montar, desmontar ou mudar o estoque mínimo, com códigos e números conhecidos (confirme os códigos com as consultas antes, se tiver dúvida). ENTRADA/SAIDA aceitam várias linhas; MONTAGEM/DESMONTAGEM aceitam uma linha com o código da Caixa completa (ex.: 2A). MINIMO aceita várias linhas e quantidade = NOVO estoque mínimo (0 tira o alerta); não muda o saldo. alvo: ITEM = item físico avulso (servo sem kit, kit, reparo, peça); CAIXA_COMPLETA = código comercial (servo com kit); NAO_INFORMADO para kit pronto ou quando o usuário não disse. ENTRADA e SAIDA também aceitam kit pronto (ex.: 1HC) pelo código dele; MONTAGEM, DESMONTAGEM e MINIMO ainda não.",
   strict: true,
   parameters: {
     type: "object",
@@ -353,7 +353,7 @@ Como o negócio funciona:
 - Itens físicos: Servo (servoembreagem, tem modelo, ex. MBF-025), Kit de instalação (ex. KT-18), Kit de reparo e Peça avulsa. Cada um tem código próprio.
 - Caixa completa (configuração comercial) = 1 servo + 1 kit de instalação montados juntos. Um código comercial como 2A representa essa combinação; aliases (ex. 1B e 1D) compartilham o mesmo saldo.
 - Um servo pode estar sem kit (avulso) ou montado numa Caixa completa. O total físico de servos = sem kit + montados. O mesmo vale para kits.
-- Kit pronto é um conjunto vendido junto, montado a partir de uma receita de componentes.
+- Kit pronto é um conjunto vendido junto, montado a partir de uma receita de componentes, com código e saldo próprios. "1H completo" costuma ser o kit pronto que contém a Caixa 1H (ex.: 1HC), não a Caixa 1H; se esse kit pronto existir, use o código dele.
 - Montagem e desmontagem são internas: não são venda nem entrada. Saídas externas são vendas/envios (Mercado Livre, Correio). Entradas externas vêm de retiradas no fornecedor.
 - Cada item ou Caixa completa tem um estoque mínimo; abaixo ou igual ao mínimo é "baixo".
 - Pedidos de fornecedor acompanham a negociação. O fornecedor marca o que está pronto; registrar a retirada do que está pronto já dá entrada no estoque, na mesma operação.

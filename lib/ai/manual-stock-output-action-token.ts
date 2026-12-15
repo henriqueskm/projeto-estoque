@@ -10,7 +10,7 @@ export type ManualStockOutputProposalPayload = {
   version: typeof tokenVersion;
   action: "manual_stock_output";
   userId: string;
-  lines: Array<{ kind: "ITEM" | "COMMERCIAL_CODE"; targetId: string; quantity: number }>;
+  lines: Array<{ kind: "ITEM" | "COMMERCIAL_CODE" | "BUNDLE_CODE"; targetId: string; quantity: number }>;
   idempotencyKey: string;
   issuedAt: number;
   expiresAt: number;
@@ -44,7 +44,7 @@ function parsePayload(value: unknown): ManualStockOutputProposalPayload | null {
   const consolidated = new Map<string, ManualStockOutputProposalPayload["lines"][number]>();
   for (const line of value.lines) {
     if (!isRecord(line) || Object.keys(line).length !== 3 ||
-      (line.kind !== "ITEM" && line.kind !== "COMMERCIAL_CODE") ||
+      (line.kind !== "ITEM" && line.kind !== "COMMERCIAL_CODE" && line.kind !== "BUNDLE_CODE") ||
       typeof line.targetId !== "string" || !uuidPattern.test(line.targetId) || !isPositiveInteger(line.quantity)) return null;
     const targetId = line.targetId.toLowerCase();
     const key = `${line.kind}:${targetId}`;

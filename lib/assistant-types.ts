@@ -177,7 +177,8 @@ export type AssistantChatRequest = {
 };
 
 export type AssistantStockEntryTarget = {
-  kind: "ITEM" | "COMMERCIAL_CODE";
+  // BUNDLE_CODE: a ready kit ("kit pronto"), with its own ready balance.
+  kind: "ITEM" | "COMMERCIAL_CODE" | "BUNDLE_CODE";
   targetId: string;
   configurationId: string | null;
   displayCode: string;
@@ -2371,7 +2372,7 @@ function parseStockEntryTarget(value: unknown): AssistantStockEntryTarget | null
   if (!isRecord(value)) return null;
   const configurationId = value.configurationId;
   if (
-    (value.kind !== "ITEM" && value.kind !== "COMMERCIAL_CODE") ||
+    (value.kind !== "ITEM" && value.kind !== "COMMERCIAL_CODE" && value.kind !== "BUNDLE_CODE") ||
     typeof value.targetId !== "string" || !uuidPattern.test(value.targetId) ||
     (configurationId !== null && (typeof configurationId !== "string" || !uuidPattern.test(configurationId))) ||
     typeof value.displayCode !== "string" || !value.displayCode.trim() || value.displayCode.length > 120 ||
@@ -2381,7 +2382,7 @@ function parseStockEntryTarget(value: unknown): AssistantStockEntryTarget | null
     typeof value.description !== "string" || !value.description.trim() || value.description.length > 500 ||
     (value.detail !== null && (typeof value.detail !== "string" || value.detail.length > 500)) ||
     !isNonnegativeInteger(value.currentStock) ||
-    (value.kind === "ITEM" && configurationId !== null) ||
+    (value.kind !== "COMMERCIAL_CODE" && configurationId !== null) ||
     (value.kind === "COMMERCIAL_CODE" && configurationId === null)
   ) return null;
   return {
@@ -2412,7 +2413,7 @@ function parseStockOutputTarget(value: unknown): AssistantStockOutputTarget | nu
   const servo = value.servo === null ? null : parseStockOutputComponent(value.servo);
   const installationKit = value.installationKit === null ? null : parseStockOutputComponent(value.installationKit);
   if ((value.servo !== null && !servo) || (value.installationKit !== null && !installationKit) ||
-    (base.kind === "ITEM" && (servo || installationKit || value.autoAssemblyCapacity !== 0 || value.availableStock !== base.currentStock)) ||
+    (base.kind !== "COMMERCIAL_CODE" && (servo || installationKit || value.autoAssemblyCapacity !== 0 || value.availableStock !== base.currentStock)) ||
     (base.kind === "COMMERCIAL_CODE" && (!servo || !installationKit ||
       value.availableStock !== base.currentStock + value.autoAssemblyCapacity ||
       value.autoAssemblyCapacity !== Math.min(servo.currentStock, installationKit.currentStock)))) return null;

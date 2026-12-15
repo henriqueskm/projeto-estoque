@@ -24,7 +24,7 @@ export type ManualStockEntryProposalPayload = {
   action: "manual_stock_entry";
   userId: string;
   lines: Array<{
-    kind: "ITEM" | "COMMERCIAL_CODE";
+    kind: "ITEM" | "COMMERCIAL_CODE" | "BUNDLE_CODE";
     targetId: string;
     quantity: number;
   }>;
@@ -166,7 +166,7 @@ function parseManualPayload(value: unknown): ManualStockEntryProposalPayload | n
     if (!isRecord(rawLine) || Object.keys(rawLine).length !== 3 ||
       !Object.hasOwn(rawLine, "kind") || !Object.hasOwn(rawLine, "targetId") ||
       !Object.hasOwn(rawLine, "quantity") ||
-      (rawLine.kind !== "ITEM" && rawLine.kind !== "COMMERCIAL_CODE") ||
+      (rawLine.kind !== "ITEM" && rawLine.kind !== "COMMERCIAL_CODE" && rawLine.kind !== "BUNDLE_CODE") ||
       typeof rawLine.targetId !== "string" || !uuidPattern.test(rawLine.targetId) ||
       !isPositiveInteger(rawLine.quantity)) return null;
     const targetId = rawLine.targetId.toLowerCase();

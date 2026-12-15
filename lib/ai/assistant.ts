@@ -157,6 +157,7 @@ export type AssistantQuestionDependencies = Partial<{
   servoModelInventoryReader: typeof consultAssistantServoModelInventory;
   purchaseRecommendationReader: typeof consultAssistantPurchaseRecommendations;
   supplierOrderReader: typeof consultAssistantSupplierOrders;
+  manualStockEntryPreview: typeof createAssistantManualStockEntryPreview;
   manualStockOutputPreview: typeof createAssistantManualStockOutputPreview;
   manualStockOutputBatchPreview: typeof createAssistantManualStockOutputBatchPreview;
   configurationAssemblyPreview: typeof createAssistantConfigurationAssemblyPreviewFromSelection;
@@ -635,6 +636,19 @@ async function answerWithAgentOrClarify(
   } catch {
     return clarification();
   }
+}
+
+// "1H completo" or a mistyped code: before showing "not found", the agent gets a
+// chance to read the phrase and prepare the same kind of preview.
+async function retryNotFoundWithAgent(
+  input: AgentAnswerInput,
+  preview: Promise<AssistantChatSuccess>,
+): Promise<AssistantChatSuccess> {
+  const answer = await preview;
+  const block = answer.structuredBlock as { title?: unknown } | undefined;
+  return isFailedProposal(answer) && block?.title === "Item não encontrado"
+    ? answerWithAgentOrClarify(input, () => answer)
+    : answer;
 }
 
 async function executeStockQuery<T>(operation: () => Promise<T>) {
@@ -1496,6 +1510,7 @@ async function answerAssistantQuestionRouted(
   conversationContext: AssistantConversationContext,
   dependencies: AssistantQuestionDependencies = {},
 ): Promise<AssistantChatSuccess> {
+  const agentInput = { message, firstName, recentConversation, dependencies, userId, profileName };
   const supplierOrderStockEntryRoute =
     routeSupplierOrderStockEntryAction(message);
   const manualStockEntryRoute = routeManualStockEntryAction(message);
@@ -1939,9 +1954,10 @@ async function answerAssistantQuestionRouted(
               lines[0].targetQuery,
             );
           }
-          return lines.length === 1
-            ? createAssistantManualStockEntryPreview(lines[0], { userId, profileName })
-            : createAssistantManualStockEntryBatchPreview(lines, { userId, profileName });
+          return retryNotFoundWithAgent(agentInput, lines.length === 1
+            ? (dependencies.manualStockEntryPreview ??
+                createAssistantManualStockEntryPreview)(lines[0], { userId, profileName })
+            : createAssistantManualStockEntryBatchPreview(lines, { userId, profileName }));
         }
 
         if (lines.length === 1 && lines[0].requiresIdentityChoice) {
@@ -1950,11 +1966,11 @@ async function answerAssistantQuestionRouted(
             lines[0].targetQuery,
           );
         }
-        return lines.length === 1
+        return retryNotFoundWithAgent(agentInput, lines.length === 1
           ? (dependencies.manualStockOutputPreview ??
               createAssistantManualStockOutputPreview)(lines[0], { userId, profileName })
           : (dependencies.manualStockOutputBatchPreview ??
-              createAssistantManualStockOutputBatchPreview)(lines, { userId, profileName });
+              createAssistantManualStockOutputBatchPreview)(lines, { userId, profileName }));
       }
     }
 
@@ -2091,14 +2107,15 @@ async function answerAssistantQuestionRouted(
   }
 
   if (manualStockOutputRoute.kind === "BATCH_ACTION") {
-    return createAssistantManualStockOutputBatchPreview(
+    return retryNotFoundWithAgent(agentInput, createAssistantManualStockOutputBatchPreview(
       manualStockOutputRoute.lines,
       { userId, profileName },
-    );
+    ));
   }
 
   if (manualStockOutputRoute.kind === "ACTION") {
-    return createAssistantManualStockOutputPreview(manualStockOutputRoute.request, { userId, profileName });
+    return retryNotFoundWithAgent(agentInput, (dependencies.manualStockOutputPreview ??
+      createAssistantManualStockOutputPreview)(manualStockOutputRoute.request, { userId, profileName }));
   }
 
   if (
@@ -2139,17 +2156,18 @@ async function answerAssistantQuestionRouted(
   }
 
   if (manualStockEntryRoute.kind === "BATCH_ACTION") {
-    return createAssistantManualStockEntryBatchPreview(
+    return retryNotFoundWithAgent(agentInput, createAssistantManualStockEntryBatchPreview(
       manualStockEntryRoute.lines,
       { userId, profileName },
-    );
+    ));
   }
 
   if (manualStockEntryRoute.kind === "ACTION") {
-    return createAssistantManualStockEntryPreview(
+    return retryNotFoundWithAgent(agentInput, (dependencies.manualStockEntryPreview ??
+      createAssistantManualStockEntryPreview)(
       manualStockEntryRoute.request,
       { userId, profileName },
-    );
+    ));
   }
 
   if (pickupRoute.kind === "BUTTON_CONFIRMATION_TEXT") {

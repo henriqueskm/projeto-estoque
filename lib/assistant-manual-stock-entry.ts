@@ -17,7 +17,15 @@ import {
   type ManualStockEntryBatchLineRequest,
   type ManualStockEntryRequest,
 } from "@/lib/ai/manual-stock-entry-routing";
-import { loadManualStockEntryTargetsByIds, resolveManualStockEntryTargets } from "@/lib/assistant-stock-entry-data";
+import {
+  isCatalogTarget,
+  loadBundleMovements,
+  loadStockFlowTargetsByIds,
+  resolveStockFlowTargets,
+  stockFlowIdentityKey,
+  toStockFlowRpcLine,
+  type StockFlowTargetKind,
+} from "@/lib/assistant-stock-flow-targets";
 import { createClient } from "@/lib/supabase/server";
 import { ASSISTANT_MANUAL_STOCK_ENTRY_DESCRIPTION } from "@/lib/ai/manual-stock-entry-contract";
 import { normalizeServoModel } from "@/lib/servo-model-search";
@@ -66,7 +74,7 @@ function createManualStockEntryTargetClarification(
   quantity: number,
   targets: AssistantStockEntryTarget[],
 ): AssistantChatSuccess {
-  const visibleTargets = targets.slice(0, 5);
+  const visibleTargets = targets.filter(isCatalogTarget).slice(0, 5);
   const block: AssistantClarificationBlock = {
     kind: "assistant_clarification",
     title: "Qual Servo com kit deseja selecionar?",
@@ -181,7 +189,7 @@ function createEntryBatchTargetClarification(
   index: number,
   targets: AssistantStockEntryTarget[],
 ): AssistantChatSuccess {
-  const visibleTargets = targets.slice(0, 5);
+  const visibleTargets = targets.filter(isCatalogTarget).slice(0, 5);
   const block: AssistantClarificationBlock = {
     kind: "assistant_clarification",
     title: `Defina o produto do item ${index + 1}`,
@@ -230,10 +238,10 @@ async function createManualStockEntryBatchPreview(
   });
   const selectedLines = Array.from(selectedLineMap.values());
   const selected = selectedLines.length
-    ? await loadManualStockEntryTargetsByIds(supabase, selectedLines)
+    ? await loadStockFlowTargetsByIds(supabase, selectedLines)
     : { targets: new Map<string, AssistantStockEntryTarget>(), failed: false };
   const unresolved = await Promise.all(lines.filter((line) => !line.targetId).map((line) =>
-    resolveManualStockEntryTargets(supabase, line.targetQuery, line.requestedIdentity)));
+    resolveStockFlowTargets(supabase, line.targetQuery, line.requestedIdentity)));
   if (selected.failed || unresolved.some((result) => result.failed)) {
     return answer(errorBlock("Consulta indisponível", "Não foi possível validar todos os itens da lista agora. Nenhuma entrada foi executada."));
   }
@@ -259,7 +267,7 @@ async function createManualStockEntryBatchPreview(
   const resolvedLines = consolidateResolvedManualStockLines(lines.map((line, index) => {
     const target = resolvedTargets[index];
     return {
-      identityKey: target.kind === "COMMERCIAL_CODE" ? `CONFIG:${target.configurationId ?? target.targetId}` : `ITEM:${target.targetId}`,
+      identityKey: stockFlowIdentityKey(target),
       target,
       quantity: line.quantity,
     };
@@ -331,7 +339,7 @@ export async function createAssistantManualStockEntryPreview(
     return answer(errorBlock("Perfil incompleto", "Seu perfil precisa ter um nome cadastrado antes de registrar uma entrada."));
   }
   const supabase = await createClient();
-  const resolved = await resolveManualStockEntryTargets(supabase, request.targetQuery, request.requestedIdentity);
+  const resolved = await resolveStockFlowTargets(supabase, request.targetQuery, request.requestedIdentity);
   if (resolved.failed) return answer(errorBlock("Consulta indisponível", "Não foi possível localizar o item agora."));
   if (resolved.targets.length === 0) return answer(errorBlock("Item não encontrado", `Não encontrei um item ativo com o código ou modelo ${request.targetQuery}. Nenhuma peça nova foi criada.`));
   if (resolved.targets.length > 1) {
@@ -351,7 +359,7 @@ export async function createAssistantManualStockEntryPreviewFromSelection(
     return answer(errorBlock("Perfil incompleto", "Seu perfil precisa ter um nome cadastrado antes de registrar uma entrada."));
   }
   const supabase = await createClient();
-  const resolved = await loadManualStockEntryTargetsByIds(supabase, [{
+  const resolved = await loadStockFlowTargetsByIds(supabase, [{
     kind: selection.targetKind,
     targetId: selection.targetId,
   }]);
@@ -367,9 +375,9 @@ type MovementRow = { item_id?: string; configuration_id?: string; quantity_chang
 
 async function loadTargetsByToken(
   supabase: Awaited<ReturnType<typeof createClient>>,
-  lines: Array<{ kind: "ITEM" | "COMMERCIAL_CODE"; targetId: string; quantity: number }>,
+  lines: Array<{ kind: StockFlowTargetKind; targetId: string; quantity: number }>,
 ) {
-  const resolved = await loadManualStockEntryTargetsByIds(supabase, lines);
+  const resolved = await loadStockFlowTargetsByIds(supabase, lines);
   return {
     targets: lines.map((line) => resolved.targets.get(`${line.kind}:${line.targetId}`)!),
     failed: resolved.failed || lines.some((line) => !resolved.targets.has(`${line.kind}:${line.targetId}`)),
@@ -396,9 +404,7 @@ export async function confirmAssistantManualStockEntry(proposalToken: string): P
   const existingBatch = await supabase.from("movement_batches").select("id")
     .eq("user_id", userId).eq("idempotency_key", payload.idempotencyKey).maybeSingle();
   const { data, error } = await supabase.rpc("stock_inbound_lines", {
-    p_lines: payload.lines.map((line) => line.kind === "ITEM"
-      ? { kind: "ITEM", item_id: line.targetId, quantity: line.quantity }
-      : { kind: "COMMERCIAL_CODE", commercial_code_id: line.targetId, quantity: line.quantity }),
+    p_lines: payload.lines.map(toStockFlowRpcLine),
     p_idempotency_key: payload.idempotencyKey,
     p_description: ASSISTANT_MANUAL_STOCK_ENTRY_DESCRIPTION,
   });
@@ -426,17 +432,19 @@ export async function confirmAssistantManualStockEntry(proposalToken: string): P
     return { block, contextSupplierOrderId: null, contextSupplierOrderCatalogCode: null };
   }
   try {
-    const [stockMovements, configurationMovements] = await Promise.all([
+    const [stockMovements, configurationMovements, bundleMovements] = await Promise.all([
       supabase.from("stock_movements").select("item_id, quantity_change, quantity_before, quantity_after, created_at").eq("batch_id", batchId),
       supabase.from("configuration_stock_movements").select("configuration_id, quantity_change, quantity_before, quantity_after, created_at").eq("batch_id", batchId),
+      loadBundleMovements(supabase, batchId, payload.lines),
     ]);
-    if (stockMovements.error || configurationMovements.error) throw new Error("refresh_failed");
+    if (stockMovements.error || configurationMovements.error || !bundleMovements) throw new Error("refresh_failed");
     const movementByTarget = new Map<string, MovementRow>();
     ((stockMovements.data ?? []) as MovementRow[]).forEach((row) => movementByTarget.set(`ITEM:${row.item_id}`, row));
     ((configurationMovements.data ?? []) as MovementRow[]).forEach((row) => movementByTarget.set(`CONFIG:${row.configuration_id}`, row));
+    bundleMovements.forEach((row, codeId) => movementByTarget.set(`BUNDLE:${codeId}`, row));
     block.lines = payload.lines.map((line, index) => {
       const target = before.targets[index];
-      const movement = movementByTarget.get(line.kind === "ITEM" ? `ITEM:${line.targetId}` : `CONFIG:${target.configurationId}`);
+      const movement = movementByTarget.get(stockFlowIdentityKey(target));
       if (!movement || movement.quantity_change !== line.quantity) throw new Error("refresh_mismatch");
       return { target: { ...target, currentStock: movement.quantity_after }, entryQuantity: line.quantity,
         previousStock: movement.quantity_before, currentStock: movement.quantity_after };
