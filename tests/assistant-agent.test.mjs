@@ -22,7 +22,7 @@ import {
   resolveAssistantAgentModel,
   runAssistantAgent,
 } from "../lib/ai/assistant-agent.ts";
-import { isOpenAnalysisQuestion } from "../lib/ai/assistant-agent-routing.ts";
+import { assistantAgentAnswerIntent, isAgentFollowUp, isOpenAnalysisQuestion } from "../lib/ai/assistant-agent-routing.ts";
 import { parseAssistantSemanticResult, semanticRouterSchema } from "../lib/ai/assistant-semantic-router.ts";
 import { answerAssistantQuestion } from "../lib/ai/assistant.ts";
 
@@ -624,4 +624,43 @@ test("se o agente falhar ou estiver desligado, o \"não encontrado\" original co
   assert.equal(failed.message, "Não encontrei esse modelo de servo no catálogo atual.");
   assert.equal(off.message, "Não encontrei esse modelo de servo no catálogo atual.");
   assert.ok(calls <= 1);
+});
+
+test("continuação: depois de uma resposta do agente, perguntas curtas voltam para ele", () => {
+  for (const message of [
+    "e o 2A?", "E no mês passado?", "desses, qual vende mais?", "Por quê?", "e quanto aos kits?",
+    "só os servos", "qual deles está zerado?", "mas e o MBF-025?", "e se eu comprar 10?", "Explica melhor",
+    "coloca isso numa tabela",
+  ]) assert.equal(isAgentFollowUp(message, assistantAgentAnswerIntent), true, message);
+  for (const message of [
+    "quantos 2A eu tenho?", "estoque do KT-18", "dá baixa 2 desses", "e dá saída em 3 do 2A",
+    "mostra a foto do 2A",
+  ]) assert.equal(isAgentFollowUp(message, assistantAgentAnswerIntent), false, message);
+  assert.equal(isAgentFollowUp("e o 2A?", "inventory_item_summary"), false, "só depois de resposta do agente");
+  assert.equal(isAgentFollowUp("e o 2A?", null), false);
+});
+
+test("continuação: resposta do agente marca o contexto e a próxima pergunta curta vai ao agente", async () => {
+  const first = await ask("Quais mínimos você acha que eu deveria ajustar?", {
+    agentEnabled: true,
+    agentRunner: async () => ({ message: "Ajuste o 2A e o 1B.", toolsUsed: [] }),
+  });
+  assert.equal(first.contextLastIntent, assistantAgentAnswerIntent);
+
+  const calls = [];
+  let routerCalls = 0;
+  const answer = await answerAssistantQuestion(
+    "e o 2C?", null, null, null, "Henrique", "test-user", "Henrique Klein",
+    null, null, null, null, null, null,
+    [{ role: "user", content: "Quais mínimos você acha que eu deveria ajustar?" }, { role: "assistant", content: first.message }],
+    { ...emptyContext, lastIntent: first.contextLastIntent },
+    {
+      agentEnabled: true,
+      agentRunner: async (input) => { calls.push(input); return { message: "O 2C está ok.", toolsUsed: [] }; },
+      semanticRouter: async () => { routerCalls += 1; throw new Error("não deveria rotear"); },
+    },
+  );
+  assert.equal(answer.message, "O 2C está ok.");
+  assert.equal(routerCalls, 0);
+  assert.equal(calls[0].recentConversation.length, 2, "o agente recebe a conversa anterior");
 });
