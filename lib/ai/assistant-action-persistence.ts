@@ -3,6 +3,7 @@ import type {
   AssistantManualStockOutputPreviewBlock,
   AssistantConfigurationAssemblyPreviewBlock,
   AssistantConfigurationDisassemblyPreviewBlock,
+  AssistantMinimumStockPreviewBlock,
   AssistantSupplierOrderFinalizationPreviewBlock,
   AssistantSupplierOrderPickupPreviewBlock,
   AssistantSupplierOrderStockEntryPreviewBlock,
@@ -27,7 +28,8 @@ export function expireStockEntryPreview<T extends
   | AssistantManualStockEntryPreviewBlock
   | AssistantManualStockOutputPreviewBlock
   | AssistantConfigurationAssemblyPreviewBlock
-  | AssistantConfigurationDisassemblyPreviewBlock>(block: T): T {
+  | AssistantConfigurationDisassemblyPreviewBlock
+  | AssistantMinimumStockPreviewBlock>(block: T): T {
   return {
     ...block,
     state: "expired",
@@ -38,6 +40,8 @@ export function expireStockEntryPreview<T extends
         ? "Solicite novamente a montagem para confirmar com os valores atuais."
       : block.action === "configuration_disassembly"
         ? "Solicite novamente a desmontagem para confirmar com os valores atuais."
+      : block.action === "minimum_stock"
+        ? "Solicite novamente o ajuste de mínimo para confirmar com os valores atuais."
       : "Solicite novamente a entrada para confirmar com os valores atuais.",
     proposalToken: null,
     expiresAt: null,

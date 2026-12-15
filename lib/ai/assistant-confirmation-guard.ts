@@ -28,6 +28,8 @@ const routeForPreview: Record<
 > = {
   supplier_order_finalization_preview: "supplierOrderFinalization",
   configuration_disassembly_preview: "configurationDisassembly",
+  // Generic "sim / confirmar" text: same message as the other button-only previews.
+  minimum_stock_preview: "configurationDisassembly",
   configuration_assembly_preview: "configurationAssembly",
   supplier_order_stock_entry_preview: "stockEntry",
   manual_stock_entry_preview: "stockEntry",
