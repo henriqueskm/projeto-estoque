@@ -7,6 +7,7 @@ import {
   consultAssistantCatalogMedia,
   consultAssistantInventoryItemSummary,
   consultAssistantInventoryMultiItemSummary,
+  getInventoryMinimumNote,
   consultAssistantItem,
   consultAssistantLowStock,
   consultAssistantServoModelInventory,
@@ -52,6 +53,7 @@ import {
   hasOperationalConfirmationText,
 } from "@/lib/ai/assistant-confirmation-guard";
 import { routeManualStockOutputAction } from "@/lib/ai/manual-stock-output-routing";
+import { routeSaleReport } from "@/lib/ai/sale-report-routing";
 import { routeConfigurationAssemblyAction } from "@/lib/ai/configuration-assembly-routing";
 import { routeConfigurationDisassemblyAction } from "@/lib/ai/configuration-disassembly-routing";
 import { routeSupplierOrderFinalizationAction } from "@/lib/ai/supplier-order-finalization-routing";
@@ -651,6 +653,44 @@ async function retryNotFoundWithAgent(
     : answer;
 }
 
+const saleCongratulation = "Parabéns pela venda! 🎉";
+
+// The output preview (with its confirm button) is the offer itself.
+function congratulateSale(answer: AssistantChatSuccess): AssistantChatSuccess {
+  if (!answer.structuredBlock) {
+    return /\bparab[eé]ns\b/i.test(answer.message)
+      ? answer
+      : { ...answer, message: `${saleCongratulation} ${answer.message}` };
+  }
+  return {
+    ...answer,
+    leadText: answer.structuredBlock.kind === "manual_stock_output_preview"
+      ? `${saleCongratulation} Quer dar baixa no estoque? É só confirmar abaixo.`
+      : saleCongratulation,
+  };
+}
+
+async function answerSaleReport(
+  sale: NonNullable<ReturnType<typeof routeSaleReport>>,
+  input: AgentAnswerInput,
+): Promise<AssistantChatSuccess> {
+  if (sale.kind === "UNCLEAR") {
+    return congratulateSale(await answerWithAgentOrClarify(input, () => ({
+      message: "Me diga a quantidade e o código do que saiu, que eu preparo a baixa. Exemplo: “vendi 1 do 2C”.",
+    })));
+  }
+  const { route } = sale;
+  const context = { userId: input.userId, profileName: input.profileName };
+  if (route.kind === "AMBIGUOUS_TARGET") {
+    return congratulateSale(createManualStockOutputAmbiguity(route.quantity, route.targetQuery));
+  }
+  return congratulateSale(await retryNotFoundWithAgent(input, route.kind === "BATCH_ACTION"
+    ? (input.dependencies.manualStockOutputBatchPreview ??
+        createAssistantManualStockOutputBatchPreview)(route.lines, context)
+    : (input.dependencies.manualStockOutputPreview ??
+        createAssistantManualStockOutputPreview)(route.request, context)));
+}
+
 async function executeStockQuery<T>(operation: () => Promise<T>) {
   try {
     return await operation();
@@ -1057,8 +1097,8 @@ function createServoModelTargetSummary(
 ): AssistantInventoryItemSummaryBlock {
   const primaryText =
     target.itemType === "SERVO"
-      ? `Você tem ${target.currentStock} ${formatLooseServoLabel(target.currentStock).toLocaleLowerCase("pt-BR")} ${model} (Cód. ${target.displayCode}).`
-      : `Você tem ${target.currentStock} ${formatCompleteServoKitLabel(target.currentStock).toLocaleLowerCase("pt-BR")} Cód. ${target.displayCode}.`;
+      ? `Você tem ${target.currentStock} ${formatLooseServoLabel(target.currentStock).toLocaleLowerCase("pt-BR")} ${model} (Cód. ${target.displayCode}).${getInventoryMinimumNote(target)}`
+      : `Você tem ${target.currentStock} ${formatCompleteServoKitLabel(target.currentStock).toLocaleLowerCase("pt-BR")} Cód. ${target.displayCode}.${getInventoryMinimumNote(target)}`;
   const minimum =
     target.minimumStock === null
       ? "não definido"
@@ -1578,6 +1618,9 @@ async function answerAssistantQuestionRouted(
     configurationDisassemblyRoute.kind !== "NOT_CONFIGURATION_DISASSEMBLY" ||
     supplierOrderFinalizationRoute.kind !== "NOT_FINALIZATION" ||
     pickupRoute.kind !== "NOT_PICKUP_ACTION";
+  const saleReport = hasPendingSelection || hasOperationalRoute ? null : routeSaleReport(message);
+  if (saleReport) return answerSaleReport(saleReport, agentInput);
+
   if (
     !hasPendingSelection &&
     !hasOperationalRoute &&

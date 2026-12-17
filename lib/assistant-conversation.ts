@@ -451,7 +451,8 @@ export function addAssistantConversationalCopy(
   if (block.kind === "inventory_item_summary") {
     return {
       ...answer,
-      leadText: "Aqui está a situação atual desse item.",
+      // The block already opens with the direct answer.
+      leadText: null,
       followUpText: null,
     };
   }
@@ -507,7 +508,7 @@ export function addAssistantConversationalCopy(
   if (block.kind.endsWith("_preview")) {
     return {
       ...answer,
-      leadText: "Preparei a prévia com os dados atuais. Revise antes de confirmar.",
+      leadText: answer.leadText ?? "Preparei a prévia com os dados atuais. Revise antes de confirmar.",
       followUpText: null,
     };
   }

@@ -1320,6 +1320,16 @@ function getSummaryStockUnitLabel(
   }
 }
 
+export function getInventoryMinimumNote(
+  target: Pick<AssistantInventoryItemSummaryTarget, "currentStock" | "minimumStock">,
+) {
+  const { currentStock, minimumStock } = target;
+  if (minimumStock === null || minimumStock <= 0) return "";
+  return currentStock <= minimumStock
+    ? ` O mínimo é ${minimumStock}, então vale repor.`
+    : ` O mínimo é ${minimumStock}, então está tudo certo.`;
+}
+
 function getInventorySummaryPrimaryText(
   metric: AssistantInventoryItemSummaryMetric,
   target: AssistantInventoryItemSummaryTarget,
@@ -1334,16 +1344,16 @@ function getInventorySummaryPrimaryText(
     case "MINIMUM":
       return target.minimumStock === null
         ? `O código ${code} não possui estoque mínimo definido.`
-        : `O estoque mínimo do código ${code} é ${target.minimumStock}.`;
+        : `O estoque mínimo do código ${code} é ${target.minimumStock}. Hoje você tem ${target.currentStock}.`;
     case "STATUS":
-      return `O código ${code} está com a situação “${target.statusLabel}”.`;
+      return `O código ${code} está com a situação “${target.statusLabel}”: você tem ${target.currentStock}${target.minimumStock === null ? " e não há mínimo definido" : ` e o mínimo é ${target.minimumStock}`}.`;
     case "SHORTFALL":
       if (target.minimumStock === null) {
         return `O código ${code} não possui estoque mínimo definido.`;
       }
 
       return target.shortfall && target.shortfall > 0
-        ? `Faltam ${target.shortfall} ${target.shortfall === 1 ? "unidade" : "unidades"} do código ${code} para atingir o mínimo.`
+        ? `${target.shortfall === 1 ? "Falta 1 unidade" : `Faltam ${target.shortfall} unidades`} do código ${code} para atingir o mínimo. Você tem ${target.currentStock} e o mínimo é ${target.minimumStock}.`
         : `O estoque do código ${code} já atingiu o mínimo definido.`;
     case "DESCRIPTION":
       return `O código ${code} é ${target.description}, classificado como ${target.typeLabel}.`;
@@ -1356,19 +1366,19 @@ function getInventorySummaryPrimaryText(
         : `O código ${code} é um item sem kit e não representa um Servo com kit.`;
     case "STOCK":
       if (target.itemType === "COMMERCIAL_BUNDLE") {
-        return `Você possui ${target.currentStock} ${target.currentStock === 1 ? "conjunto" : "conjuntos"} ${code} ${target.currentStock === 1 ? "pronto" : "prontos"}.`;
+        return `Você possui ${target.currentStock} ${target.currentStock === 1 ? "conjunto" : "conjuntos"} ${code} ${target.currentStock === 1 ? "pronto" : "prontos"}.${getInventoryMinimumNote(target)}`;
       }
       if (target.itemType === "COMPLETE_BOX") {
         return target.currentStock === 1
-          ? `Você possui 1 Servo com kit ${code} montado.`
-          : `Você possui ${target.currentStock} Servos com kit ${code} montados.`;
+          ? `Você possui 1 Servo com kit ${code} montado.${getInventoryMinimumNote(target)}`
+          : `Você possui ${target.currentStock} Servos com kit ${code} montados.${getInventoryMinimumNote(target)}`;
       }
 
       if (target.itemType === "LOOSE_PART") {
-        return `Você possui ${target.currentStock} ${target.stockUnitLabel} da Peça avulsa ${code} em estoque.`;
+        return `Você possui ${target.currentStock} ${target.stockUnitLabel} da Peça avulsa ${code} em estoque.${getInventoryMinimumNote(target)}`;
       }
 
-      return `Você possui ${target.currentStock} ${target.stockUnitLabel} do código ${code} em estoque.`;
+      return `Você possui ${target.currentStock} ${target.stockUnitLabel} do código ${code} em estoque.${getInventoryMinimumNote(target)}`;
   }
 }
 
