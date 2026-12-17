@@ -94,10 +94,18 @@ test("gestos: arrastar para cima trava, para a esquerda exclui, movimento pequen
   assert.equal(resolveVoiceHoldGesture(-90, -120), "lock", "na diagonal vale a direção maior");
 });
 
-test("soltar envia só depois de segurar e com o microfone pronto; toque rápido grava sem segurar", () => {
-  assert.equal(resolveVoiceRelease(1_500, true), "send");
-  assert.equal(resolveVoiceRelease(120, true), "lock");
-  assert.equal(resolveVoiceRelease(1_500, false), "lock");
+test("soltar envia o que foi gravado; toque rápido só ensina a segurar", () => {
+  assert.equal(resolveVoiceRelease(1_500), "send");
+  assert.equal(resolveVoiceRelease(120), "hint", "curto demais para ter fala");
+  assert.equal(resolveVoiceRelease(null), "hint", "nada foi gravado ainda");
+
+  const component = read("components/assistant-voice-dictation.tsx");
+  const pointerDown = component.match(/function handlePointerDown[\s\S]*?\n  }\r?\n/)?.[0] ?? "";
+  assert.match(pointerDown, /setTimeout\(\(\) => \{[\s\S]*startRecording\(\)[\s\S]*\}, voiceHoldDelayMs\)/);
+  const pointerUp = component.match(/function handlePointerUp[\s\S]*?\n  }\r?\n/)?.[0] ?? "";
+  assert.match(pointerUp, /explainHold\(\)/);
+  assert.doesNotMatch(pointerUp, /lockRecording|startRecording/, "soltar nunca deixa gravando");
+  assert.match(component, /Segure para gravar, solte para enviar/);
 });
 
 test("aplica um limite curto por usuário sem persistir áudio ou transcrição", () => {
