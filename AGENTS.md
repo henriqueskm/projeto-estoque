@@ -905,8 +905,10 @@ Enquanto não existir uma administração completa de usuários:
 
 - consultas exatas de item ou Caixa completa usam o bloco estruturado
   `inventory_item_summary`, construído pelo backend com dados reais;
-- o card exibe `Cód.` antes do código e usa o estoque atual como métrica
-  principal nas perguntas de quantidade;
+- a resposta é curta: uma frase direta com o número pedido e o mínimo, a linha
+  `Cód.` + descrição e os botões de foto e de abrir no Estoque, sem card de
+  métricas;
+- composição e usos só aparecem quando a pergunta for sobre eles;
 - estoque mínimo e situação seguem as mesmas regras oficiais usadas pelos
   alertas de estoque;
 - Caixa completa mostra somente o saldo da configuração física montada;
@@ -920,7 +922,10 @@ Enquanto não existir uma administração completa de usuários:
 - IDs, links internos, estoque, mínimo, descrição, composição e mídia são
   resolvidos e validados pelo backend;
 - o contexto de item é efêmero, não é persistido e permanece separado do
-  contexto de Pedido.
+  contexto de Pedido;
+- quando o usuário conta uma venda ("vendi um 2C"), a Assistente dá os parabéns
+  e oferece a baixa com a prévia normal de saída; nada sai do estoque sem o
+  botão de confirmação.
 
 <!-- BEGIN:nextjs-agent-rules -->
 # This is NOT the Next.js you know

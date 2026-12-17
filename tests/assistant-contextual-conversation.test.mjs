@@ -413,7 +413,7 @@ test("wraps inventory cards without repeating details already visible", () => {
     },
   });
 
-  assert.equal(typeof answer.leadText, "string");
+  assert.equal(answer.leadText, null, "o bloco já abre com a resposta");
   assert.equal(answer.followUpText, null);
 });
 

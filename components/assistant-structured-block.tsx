@@ -932,156 +932,61 @@ const inventoryStatusClasses = {
   NO_MINIMUM: "bg-slate-100 text-slate-700",
 } as const;
 
-function InventoryItemSummaryCard({
-  target,
-}: {
-  target: AssistantInventoryItemSummaryTarget;
-}) {
+function InventoryItemSummaryActions({ target }: { target: AssistantInventoryItemSummaryTarget }) {
   return (
-    <article className="min-w-0 rounded-xl border border-border-neutral bg-surface p-3 shadow-sm sm:p-4">
-      <header className="flex flex-wrap items-center justify-between gap-2">
-        <span className="rounded-md bg-slate-100 px-2 py-1 font-mono text-xs font-black text-text-primary">
-          Cód. {target.displayCode}
-        </span>
-        <span className="rounded-full border border-border-neutral px-2 py-1 text-[0.62rem] font-black tracking-[0.08em] text-text-muted uppercase">
-          {target.typeLabel}
-        </span>
-      </header>
-
-      <h4 className="mt-2 break-words text-sm font-black text-text-primary sm:text-base">
-        {target.description}
-      </h4>
-
-      <dl className="mt-3 grid grid-cols-2 gap-2 border-y border-border-neutral py-3 sm:grid-cols-3">
-        <div className="min-w-0 rounded-lg bg-app-background p-2.5">
-          <dt className="text-[0.65rem] font-black tracking-[0.1em] text-text-muted uppercase">
-            Estoque atual
-          </dt>
-          <dd className="mt-0.5 text-xl font-black tabular-nums text-text-primary">
-            {quantityFormatter.format(target.currentStock)}
-          </dd>
-          <dd className="text-xs font-bold text-text-muted">
-            {target.stockUnitLabel}
-          </dd>
-        </div>
-        <div className="min-w-0 rounded-lg bg-app-background p-2.5">
-          <dt className="text-[0.65rem] font-black tracking-[0.1em] text-text-muted uppercase">
-            Estoque mínimo
-          </dt>
-          <dd className="mt-0.5 text-xl font-black tabular-nums text-text-primary">
-            {target.minimumStock === null
-              ? "—"
-              : quantityFormatter.format(target.minimumStock)}
-          </dd>
-          <dd className="text-xs font-bold text-text-muted">
-            {target.minimumStock === null ? "Não definido" : "unidades"}
-          </dd>
-        </div>
-        <div className="col-span-2 min-w-0 rounded-lg bg-app-background p-2.5 sm:col-span-1">
-          <dt className="text-[0.65rem] font-black tracking-[0.1em] text-text-muted uppercase">
-            Situação
-          </dt>
-          <dd className="mt-2">
-            <span
-              className={`inline-flex rounded-full px-2.5 py-1 text-[0.68rem] font-black ${inventoryStatusClasses[target.status]}`}
-            >
-              {target.statusLabel}
-            </span>
-          </dd>
-        </div>
-      </dl>
-
-      {target.bundleRecipe ? (
-        <section className="mt-3 rounded-lg bg-app-background p-3 text-sm">
-          <h5 className="font-bold">Composição do conjunto</h5>
-          <ul className="mt-2 space-y-1">
-            {target.bundleRecipe.map((component) => (
-              <li key={`${component.kind}:${component.id}`} className="break-words">
-                {component.quantity_per_bundle} × Cód. {component.code} · {component.description}
-              </li>
-            ))}
-          </ul>
-          <p className="mt-2 font-bold">Capacidade com componentes livres: {target.maximumAssemblable}</p>
-          <p className="text-text-muted">Capacidade não é saldo pronto.</p>
-        </section>
+    <div className="mt-2.5 flex flex-wrap items-center gap-2">
+      {target.mediaDescriptor ? (
+        <MediaControl descriptor={target.mediaDescriptor} labeled />
       ) : null}
+      <Link
+        href={target.href}
+        className="nk-focus inline-flex min-h-11 items-center justify-center rounded-xl border border-border-neutral px-3 text-sm font-semibold text-text-primary transition hover:bg-app-background"
+        aria-label={`Abrir código ${target.displayCode} no Estoque`}
+      >
+        Abrir no Estoque
+      </Link>
+    </div>
+  );
+}
 
-      {target.composition ? (
-        <section className="mt-3 border-t border-border-neutral pt-3">
-          <h5 className="text-xs font-black tracking-[0.08em] text-text-muted uppercase">
-            Composição
-          </h5>
-          <dl className="mt-2 grid gap-2 text-xs sm:grid-cols-2">
-          <div className="min-w-0 rounded-lg bg-app-background p-3">
-            <dt className="font-black text-text-muted">
-              Servoembreagem
-            </dt>
-            <dd className="mt-0.5 break-words font-bold text-text-primary">
-              Cód. {target.composition.servoCode} ·{" "}
-              {target.composition.servoDescription}
-            </dd>
-            {target.composition.servoSeparateStock !== undefined ? (
-              <dd className="mt-2 font-black text-text-primary">
-                Separado disponível: {quantityFormatter.format(target.composition.servoSeparateStock)}
-              </dd>
-            ) : null}
-          </div>
-          <div className="min-w-0 rounded-lg bg-app-background p-3">
-            <dt className="font-black text-text-muted">
-              Kit de instalação
-            </dt>
-            <dd className="mt-0.5 break-words font-bold text-text-primary">
-              Cód. {target.composition.installationKitCode} ·{" "}
-              {target.composition.installationKitDescription}
-            </dd>
-            {target.composition.installationKitSeparateStock !== undefined ? (
-              <dd className="mt-2 font-black text-text-primary">
-                Separado disponível: {quantityFormatter.format(target.composition.installationKitSeparateStock)}
-              </dd>
-            ) : null}
-          </div>
-          </dl>
-        </section>
+// Parts and uses appear only when the question was about them.
+function InventoryItemSummaryParts({ target }: { target: AssistantInventoryItemSummaryTarget }) {
+  const { bundleRecipe, composition, usedIn } = target;
+  if (!bundleRecipe && !composition && !usedIn?.length) return null;
+
+  return (
+    <ul className="mt-2 space-y-1.5 text-sm text-text-primary">
+      {bundleRecipe?.map((component) => (
+        <li key={`${component.kind}:${component.id}`} className="break-words">
+          {component.quantity_per_bundle} × Cód. {component.code} · {component.description}
+        </li>
+      ))}
+      {composition ? (
+        <>
+          <li className="break-words">
+            Servo: Cód. {composition.servoCode} · {composition.servoDescription}
+            {composition.servoSeparateStock !== undefined
+              ? ` (${quantityFormatter.format(composition.servoSeparateStock)} sem kit)`
+              : null}
+          </li>
+          <li className="break-words">
+            Kit: Cód. {composition.installationKitCode} · {composition.installationKitDescription}
+            {composition.installationKitSeparateStock !== undefined
+              ? ` (${quantityFormatter.format(composition.installationKitSeparateStock)} avulso)`
+              : null}
+          </li>
+        </>
       ) : null}
-
-      {target.usedIn && target.usedIn.length > 0 ? (
-        <section className="mt-3 border-t border-border-neutral pt-3">
-          <h5 className="text-xs font-black tracking-[0.08em] text-text-muted uppercase">
-            Usado em
-          </h5>
-          <ul className="mt-2 space-y-2">
-            {target.usedIn.map((usage) => (
-              <li key={usage.configurationId}>
-                <Link
-                  href={usage.href}
-                  className="nk-focus block rounded-lg bg-app-background p-3 transition hover:bg-brand-gold-soft/60"
-                >
-                  <span className="font-mono text-xs font-black text-brand-gold-ink">
-                    {usage.codes.map((code) => `Cód. ${code}`).join(" · ")}
-                  </span>
-                  <span className="mt-1 block text-xs font-bold text-text-primary">
-                    {usage.description}
-                  </span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
-
-      <footer className="mt-3 flex flex-wrap items-center gap-2">
-        {target.mediaDescriptor ? (
-          <MediaControl descriptor={target.mediaDescriptor} labeled />
-        ) : null}
-        <Link
-          href={target.href}
-          className="nk-focus inline-flex min-h-11 items-center justify-center rounded-xl bg-brand-charcoal px-3 text-xs font-black text-white transition hover:bg-brand-charcoal-soft"
-          aria-label={`Abrir código ${target.displayCode} no Estoque`}
-        >
-          Abrir no Estoque
-        </Link>
-      </footer>
-    </article>
+      {usedIn?.map((usage) => (
+        <li key={usage.configurationId} className="break-words">
+          Usado em{" "}
+          <Link href={usage.href} className="nk-focus rounded font-semibold underline underline-offset-2">
+            {usage.codes.map((code) => `Cód. ${code}`).join(" · ")}
+          </Link>{" "}
+          · {usage.description}
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -1093,15 +998,10 @@ function InventoryItemSummaryBlock({
   if (block.status === "NOT_FOUND") {
     return (
       <div className="min-w-0">
-        <h3 className="font-black text-text-primary">
-          Código não encontrado
-        </h3>
-        <p className="mt-1 text-sm font-semibold text-text-muted">
-          {block.primaryText}
-        </p>
+        <p className="text-text-primary">{block.primaryText}</p>
         <Link
           href={block.inventoryHref}
-          className="nk-focus mt-3 inline-flex min-h-11 items-center rounded-xl border border-border-neutral px-3 text-sm font-black text-text-primary transition hover:bg-app-background"
+          className="nk-focus mt-2.5 inline-flex min-h-11 items-center rounded-xl border border-border-neutral px-3 text-sm font-semibold text-text-primary transition hover:bg-app-background"
         >
           Abrir busca no Estoque
         </Link>
@@ -1109,24 +1009,44 @@ function InventoryItemSummaryBlock({
     );
   }
 
+  if (block.status === "AMBIGUOUS") {
+    return (
+      <div className="min-w-0">
+        <p className="text-text-primary">{block.primaryText}</p>
+        <ul className="mt-2 divide-y divide-border-neutral">
+          {block.results.map((target) => (
+            <li key={`${target.targetKind}-${target.targetId}`} className="py-3 last:pb-0">
+              <p className="break-words text-sm font-semibold text-text-primary">
+                Cód. {target.displayCode} · {target.typeLabel}
+              </p>
+              <p className="break-words text-sm text-text-muted">{target.description}</p>
+              <p className="text-sm text-text-primary">
+                {quantityFormatter.format(target.currentStock)} em estoque
+                {target.minimumStock === null ? "" : ` · mínimo ${quantityFormatter.format(target.minimumStock)}`}
+              </p>
+              <InventoryItemSummaryActions target={target} />
+            </li>
+          ))}
+        </ul>
+      </div>
+    );
+  }
+
+  const showParts =
+    block.metric === "COMPOSITION" || block.metric === "CAPACITY" || block.metric === "DESCRIPTION";
+
   return (
     <div className="min-w-0">
-      <p className="text-sm font-bold text-text-primary">
-        {block.primaryText}
-      </p>
-      {block.status === "AMBIGUOUS" ? (
-        <p className="mt-1 text-xs font-semibold text-text-muted">
-          Nenhum resultado foi escolhido automaticamente.
-        </p>
-      ) : null}
-      <div className="mt-3 grid gap-3">
-        {block.results.map((target) => (
-          <InventoryItemSummaryCard
-            key={`${target.targetKind}-${target.targetId}`}
-            target={target}
-          />
-        ))}
-      </div>
+      <p className="text-text-primary">{block.primaryText}</p>
+      {block.results.map((target) => (
+        <div key={`${target.targetKind}-${target.targetId}`}>
+          <p className="mt-1 break-words text-sm text-text-muted">
+            Cód. {target.displayCode} · {target.description}
+          </p>
+          {showParts ? <InventoryItemSummaryParts target={target} /> : null}
+          <InventoryItemSummaryActions target={target} />
+        </div>
+      ))}
     </div>
   );
 }
@@ -2721,22 +2641,16 @@ function StockOutputPreview({ block, disabled, confirming, onConfirm, onCancel, 
   }, [block.expiresAt, block.state]);
   const expired = block.state === "expired" || locallyExpired;
   return <div className="min-w-0">
-    <p className="text-[0.65rem] font-black tracking-[0.12em] text-red-800 uppercase">Ação operacional</p>
     <h3 className="text-base font-black text-text-primary sm:text-lg">{expired ? "Prévia expirada" : block.title}</h3>
-    <p className="mt-1 text-xs font-semibold text-text-muted sm:text-sm">{expired ? "Gere uma nova prévia com os saldos atuais." : block.message}</p>
+    {expired || block.lines.length > 1 ? <p className="mt-1 text-xs font-semibold text-text-muted sm:text-sm">{expired ? "Gere uma nova prévia com os saldos atuais." : block.message}</p> : null}
     {block.lines.length > 1 ? <ManualStockOutputBatchTable lines={block.lines} /> : <div className="mt-3 grid gap-2">
       {block.lines.map((line) => <article key={`${line.target.kind}-${line.target.targetId}`} className="rounded-xl border border-red-200 bg-red-50/35 p-3">
-        <StockEntryTargetHeader target={line.target} />
-        <div className="mt-3 grid grid-cols-2 gap-1.5 sm:grid-cols-3">
-          <PickupMetric label="Saldo atual" value={line.target.currentStock} />
-          <PickupMetric label="Saída" value={-line.outputQuantity} emphasis />
-          <PickupMetric label="Saldo estimado" value={line.estimatedStockAfter} emphasis />
-        </div>
-        {line.target.kind === "COMMERCIAL_CODE" ? <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-xs font-semibold text-amber-950">
-          {line.autoAssembledQuantity > 0 ? <>
-            Montagem automática prevista: {quantityFormatter.format(line.autoAssembledQuantity)}. Consumo avulso: {quantityFormatter.format(line.autoAssembledQuantity)} × Cód. {line.target.servo?.code} e {quantityFormatter.format(line.autoAssembledQuantity)} × Cód. {line.target.installationKit?.code}.
-          </> : "O saldo montado atual atende esta saída; nenhuma montagem automática está prevista."}
-        </div> : null}
+        <p className="break-words font-black text-text-primary">{quantityFormatter.format(line.outputQuantity)} × Cód. {line.target.displayCode}</p>
+        <p className="break-words text-sm text-text-muted">{line.target.typeLabel} · {line.target.description}</p>
+        <p className="mt-1 text-sm text-text-primary">Estoque: {quantityFormatter.format(line.target.currentStock)} agora, <strong>{quantityFormatter.format(line.estimatedStockAfter)} depois da saída</strong></p>
+        {line.target.kind === "COMMERCIAL_CODE" && line.autoAssembledQuantity > 0 ? <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-xs font-semibold text-amber-950">
+          Montagem automática prevista: {quantityFormatter.format(line.autoAssembledQuantity)}. Consumo avulso: {quantityFormatter.format(line.autoAssembledQuantity)} × Cód. {line.target.servo?.code} e {quantityFormatter.format(line.autoAssembledQuantity)} × Cód. {line.target.installationKit?.code}.
+        </p> : null}
       </article>)}
     </div>}
     {block.lines.length > 1 ? block.lines.filter((line) => line.autoAssembledQuantity > 0).map((line) => (
@@ -2744,7 +2658,7 @@ function StockOutputPreview({ block, disabled, confirming, onConfirm, onCancel, 
         Cód. {line.target.displayCode}: montagem automática prevista de {quantityFormatter.format(line.autoAssembledQuantity)} unidade{line.autoAssembledQuantity === 1 ? "" : "s"}.
       </p>
     )) : null}
-    <p className="mt-3 text-xs font-semibold text-text-muted">{quantityFormatter.format(block.lines.length)} item{block.lines.length === 1 ? "" : "s"} · {quantityFormatter.format(block.totalQuantity)} unidade{block.totalQuantity === 1 ? "" : "s"}. Uma única confirmação validará e aplicará o lote inteiro.</p>
+    {block.lines.length > 1 ? <p className="mt-3 text-xs font-semibold text-text-muted">{quantityFormatter.format(block.lines.length)} item{block.lines.length === 1 ? "" : "s"} · {quantityFormatter.format(block.totalQuantity)} unidade{block.totalQuantity === 1 ? "" : "s"}. Uma única confirmação validará e aplicará o lote inteiro.</p> : null}
     {expired ? <button type="button" disabled={disabled || !onPromptSelect} onClick={() => onPromptSelect?.(block.regeneratePrompt)}
       className="nk-focus mt-4 min-h-11 rounded-xl bg-brand-charcoal px-4 text-sm font-black text-white disabled:opacity-50">Gerar nova prévia</button>
       : <>
