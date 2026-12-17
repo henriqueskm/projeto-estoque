@@ -110,7 +110,7 @@ function cleanManualStockEntryTarget(value: string, quantityMatch: QuantityMatch
 
   return withoutQuantity
     .replace(/\b(?:no|na|ao|para\s+o)\s+estoque\b/giu, " ")
-    .replace(/\b(?:pra|para)\s+mim\b/giu, " ")
+    .replace(/[\s,]*\b(?:(?:pra|para)\s+mim|por\s+favor)\b/giu, " ")
     .replace(/\b(?:servo\s+)?(?:com|sem)\s+kit\b/giu, " ")
     .replace(/\b(?:kit\s+de\s+instala[cç][aã]o|kit\s+de\s+reparo|pe[cç]a\s+avulsa|pe[cç]a)\b/giu, " ")
     .replace(/[?!.,;:]+$/g, "")

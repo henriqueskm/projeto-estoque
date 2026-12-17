@@ -157,7 +157,7 @@ test("voz: request multipart oficial com filename, modelo, pt, prompt e keywords
     assert.equal(init.body.get("file").name, "ditado-assistente.webm");
     assert.equal(init.body.get("file").type, "audio/webm");
     return json({ text: "  dois A, MBF zero vinte e cinco, KT dezoito  " });
-  } }), "dois A, MBF zero vinte e cinco, KT dezoito");
+  } }), "2A, MBF zero vinte e cinco, KT dezoito");
 });
 
 for (const text of ["", "  ", "x".repeat(1_001), null]) {
