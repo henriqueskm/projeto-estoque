@@ -71,7 +71,7 @@ function extractQuantity(value: string): QuantityMatch | null {
 function cleanTarget(value: string, quantityMatch: QuantityMatch) {
   const withoutQuantity = `${value.slice(0, quantityMatch.index)} ${value.slice(quantityMatch.index + quantityMatch.length)}`;
   return withoutQuantity
-    .replace(/\b(?:do|no|ao|para\s+o)\s+estoque\b/giu, " ")
+    .replace(/\b(?:do|no|ao|para\s+o)\s+estoque\b|[\s,]*\b(?:(?:pra|para)\s+mim|por\s+favor)\b/giu, " ")
     .replace(/\bservos?\s+(?:com|sem)\s+kit\b/giu, " ")
     .replace(/\b(?:com|sem)\s+kit\b/giu, " ")
     .replace(/\b(?:kit\s+de\s+instala[cç][aã]o|kit\s+de\s+reparo|pe[cç]a\s+avulsa|pe[cç]a)\b/giu, " ")

@@ -53,6 +53,7 @@ import {
   hasOperationalConfirmationText,
 } from "@/lib/ai/assistant-confirmation-guard";
 import { routeManualStockOutputAction } from "@/lib/ai/manual-stock-output-routing";
+import { separateQuantityFromCode } from "@/lib/ai/spoken-stock-codes";
 import { routeSaleReport } from "@/lib/ai/sale-report-routing";
 import { routeConfigurationAssemblyAction } from "@/lib/ai/configuration-assembly-routing";
 import { routeConfigurationDisassemblyAction } from "@/lib/ai/configuration-disassembly-routing";
@@ -1522,6 +1523,7 @@ function isNotFoundLookup(answer: AssistantChatSuccess) {
 export async function answerAssistantQuestion(
   ...args: Parameters<typeof answerAssistantQuestionRouted>
 ): Promise<AssistantChatSuccess> {
+  args[0] = separateQuantityFromCode(args[0]);
   const answer = await answerAssistantQuestionRouted(...args);
   const [message, , , , firstName, userId, profileName, , , , , , , recentConversation, , dependencies = {}] = args;
   if (!isNotFoundLookup(answer) || !isAgentAvailable(dependencies)) return answer;
