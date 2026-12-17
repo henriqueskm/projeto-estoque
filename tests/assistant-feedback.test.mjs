@@ -3,6 +3,7 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 
 import { handleAssistantFeedbackPost, parseAssistantFeedbackBody } from "../lib/ai/assistant-feedback-http.ts";
+import { writeAssistantFeedback } from "../lib/assistant-feedback.ts";
 import { parseAssistantSession, serializeAssistantSession } from "../lib/assistant-session.ts";
 import { emptyAssistantConversationContext } from "../lib/assistant-conversation.ts";
 import { assistantReadViewCatalog } from "../lib/ai/assistant-agent.ts";
@@ -62,4 +63,57 @@ test("migration: um voto por usuário e mensagem, sem apagar, e view para a Assi
   assert.match(sql, /with check \(user_id = \(select auth\.uid\(\)\)/);
   assert.match(sql, /create view assistant_read\.avaliacoes with \(security_invoker = true\)/);
   assert.match(assistantReadViewCatalog, /avaliacoes\(/);
+});
+
+// Same rules as the production table: unique (user, message) and no permission
+// to update user_id or message_id.
+function feedbackTable({ onInsert } = {}) {
+  const rows = [];
+  const updatable = ["user_name_snapshot", "rating", "question", "answer", "comment", "updated_at"];
+  const client = { from(name) {
+    assert.equal(name, "assistant_feedback");
+    return {
+      update(values) {
+        const filters = {};
+        const query = {
+          eq(key, value) { filters[key] = value; return query; },
+          async select() {
+            if (Object.keys(values).some((key) => !updatable.includes(key))) return { data: null, error: { code: "42501" } };
+            const matched = rows.filter((row) => Object.entries(filters).every(([key, value]) => row[key] === value));
+            matched.forEach((row) => Object.assign(row, values));
+            return { data: matched.map(() => ({ id: "x" })), error: null };
+          },
+        };
+        return query;
+      },
+      async insert(row) {
+        onInsert?.(rows);
+        if (rows.some((item) => item.user_id === row.user_id && item.message_id === row.message_id)) return { error: { code: "23505" } };
+        rows.push({ ...row });
+        return { error: null };
+      },
+    };
+  } };
+  return { client, rows };
+}
+
+test("salva, troca a nota e comenta na mesma linha, com as permissões da tabela", async () => {
+  const { client, rows } = feedbackTable();
+  const input = { messageId, rating: "UP", question: null, answer: "Tem 3.", comment: null };
+  assert.equal(await writeAssistantFeedback(client, "user-1", "Teste", input), "saved");
+  assert.equal(await writeAssistantFeedback(client, "user-1", "Teste", { ...input, rating: "DOWN" }), "saved");
+  assert.equal(await writeAssistantFeedback(client, "user-1", "Teste", { ...input, rating: "DOWN", comment: "faltou" }), "saved");
+  assert.equal(rows.length, 1);
+  assert.deepEqual([rows[0].rating, rows[0].comment], ["DOWN", "faltou"]);
+  assert.equal(await writeAssistantFeedback(client, "user-2", "Outra", input), "saved");
+  assert.equal(rows.length, 2, "cada usuário tem a sua avaliação");
+});
+
+test("dois toques ao mesmo tempo não viram erro", async () => {
+  const { client, rows } = feedbackTable({ onInsert: (all) => {
+    if (!all.length) all.push({ user_id: "user-1", message_id: messageId, rating: "UP" });
+  } });
+  assert.equal(await writeAssistantFeedback(client, "user-1", "Teste",
+    { messageId, rating: "DOWN", question: null, answer: "x", comment: null }), "saved");
+  assert.deepEqual(rows.map((row) => row.rating), ["DOWN"]);
 });
