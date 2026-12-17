@@ -12,6 +12,7 @@ import {
   resolveVoiceHoldGesture,
   resolveVoiceRelease,
   voiceCancelDistance,
+  voiceHoldDelayMs,
   voiceLockDistance,
 } from "@/lib/assistant-voice-gesture";
 import { discardAssistantVoicePermissionResult } from "@/lib/assistant-voice-permission-guard";
@@ -44,6 +45,8 @@ function voiceMessage(error: unknown) {
   return "Não foi possível iniciar a gravação. Tente novamente.";
 }
 
+const holdHintDurationMs = 3_000;
+
 function elapsedLabel(seconds: number) {
   const safe = Math.min(seconds, assistantVoiceMaxDurationSeconds);
   return `${Math.floor(safe / 60)}:${String(safe % 60).padStart(2, "0")}`;
@@ -61,7 +64,10 @@ export function AssistantVoiceDictation({
   const [message, setMessage] = useState<string | null>(null);
   const [isLocked, setIsLocked] = useState(false);
   const [drag, setDrag] = useState({ x: 0, y: 0 });
-  const pressRef = useRef<{ pointerId: number; x: number; y: number; startedAt: number } | null>(null);
+  const [showHoldHint, setShowHoldHint] = useState(false);
+  const pressRef = useRef<{ pointerId: number; x: number; y: number; deltaX: number; deltaY: number } | null>(null);
+  const holdTimerRef = useRef<number | null>(null);
+  const hintTimerRef = useRef<number | null>(null);
   const onTranscriptRef = useRef(onTranscript);
   const streamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -368,6 +374,8 @@ export function AssistantVoiceDictation({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      if (holdTimerRef.current !== null) window.clearTimeout(holdTimerRef.current);
+      if (hintTimerRef.current !== null) window.clearTimeout(hintTimerRef.current);
       clearPendingWork();
       const recorder = recorderRef.current;
       recorderRef.current = null;
@@ -383,6 +391,23 @@ export function AssistantVoiceDictation({
   const isHolding = isCapturing && !isLocked;
   const canStart = !disabled && !cameraOpen && (state === "idle" || state === "error");
   const remainingSeconds = assistantVoiceMaxDurationSeconds - elapsedSeconds;
+
+  function clearHoldTimer() {
+    if (holdTimerRef.current !== null) window.clearTimeout(holdTimerRef.current);
+    holdTimerRef.current = null;
+  }
+
+  function hideHoldHint() {
+    if (hintTimerRef.current !== null) window.clearTimeout(hintTimerRef.current);
+    hintTimerRef.current = null;
+    setShowHoldHint(false);
+  }
+
+  function explainHold() {
+    hideHoldHint();
+    setShowHoldHint(true);
+    hintTimerRef.current = window.setTimeout(() => setShowHoldHint(false), holdHintDurationMs);
+  }
 
   function lockRecording() {
     pressRef.current = null;
@@ -401,45 +426,84 @@ export function AssistantVoiceDictation({
   function handlePointerDown(event: PointerEvent<HTMLButtonElement>) {
     if (!canStart || event.button !== 0 || !event.isPrimary) return;
     event.currentTarget.setPointerCapture(event.pointerId);
-    pressRef.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, startedAt: event.timeStamp };
+    pressRef.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, deltaX: 0, deltaY: 0 };
+    hideHoldHint();
     setIsLocked(false);
     setDrag({ x: 0, y: 0 });
-    void startRecording();
+    clearHoldTimer();
+    holdTimerRef.current = window.setTimeout(() => {
+      holdTimerRef.current = null;
+      if (!pressRef.current) return;
+      void startRecording();
+      applyDrag();
+    }, voiceHoldDelayMs);
+  }
+
+  function applyDrag() {
+    const press = pressRef.current;
+    if (!press) return;
+    const gesture = resolveVoiceHoldGesture(press.deltaX, press.deltaY);
+    if (gesture === "lock") lockRecording();
+    else if (gesture === "cancel") discardRecording();
+    else setDrag({ x: Math.min(0, press.deltaX), y: Math.min(0, press.deltaY) });
   }
 
   function handlePointerMove(event: PointerEvent<HTMLButtonElement>) {
     const press = pressRef.current;
     if (!press || press.pointerId !== event.pointerId) return;
-    const x = event.clientX - press.x;
-    const y = event.clientY - press.y;
-    const gesture = resolveVoiceHoldGesture(x, y);
-    if (gesture === "lock") lockRecording();
-    else if (gesture === "cancel") discardRecording();
-    else setDrag({ x: Math.min(0, x), y: Math.min(0, y) });
+    press.deltaX = event.clientX - press.x;
+    press.deltaY = event.clientY - press.y;
+    // Nothing is being recorded yet: the drag is applied when the hold begins.
+    if (holdTimerRef.current === null) applyDrag();
   }
 
   function handlePointerUp(event: PointerEvent<HTMLButtonElement>) {
     const press = pressRef.current;
     if (!press || press.pointerId !== event.pointerId) return;
-    const release = resolveVoiceRelease(event.timeStamp - press.startedAt, stateRef.current === "recording");
-    if (release === "lock") {
+    const wasTap = holdTimerRef.current !== null;
+    clearHoldTimer();
+    // The recording already ended by itself (time limit or microphone error).
+    const isOpen = stateRef.current === "requesting_permission" || stateRef.current === "recording";
+    if (!wasTap && !isOpen) {
+      pressRef.current = null;
+      setDrag({ x: 0, y: 0 });
+      return;
+    }
+    const recordedMs = stateRef.current === "recording" && startedAtRef.current !== null
+      ? Date.now() - startedAtRef.current
+      : null;
+    if (resolveVoiceRelease(recordedMs) === "send") {
+      pressRef.current = null;
+      setDrag({ x: 0, y: 0 });
+      stopRecording(true);
+      return;
+    }
+    if (isOpen) discardRecording();
+    pressRef.current = null;
+    explainHold();
+  }
+
+  // The system can take the touch away (notification, call). Keep what was said
+  // and let the person decide with the hands-free buttons. Before the microphone
+  // is ready (permission prompt) there is nothing to keep.
+  function handlePointerCancel(event: PointerEvent<HTMLButtonElement>) {
+    if (pressRef.current?.pointerId !== event.pointerId) return;
+    if (stateRef.current === "recording") {
       lockRecording();
       return;
     }
+    clearHoldTimer();
+    if (stateRef.current === "requesting_permission") {
+      discardRecording();
+      explainHold();
+    }
     pressRef.current = null;
-    setDrag({ x: 0, y: 0 });
-    stopRecording(true);
-  }
-
-  // The system can take the touch away (permission prompt, notification). Keep
-  // what was said and let the person decide with the hands-free buttons.
-  function handlePointerCancel(event: PointerEvent<HTMLButtonElement>) {
-    if (pressRef.current?.pointerId === event.pointerId) lockRecording();
   }
 
   // Keyboard and screen readers have no press-and-hold: they start hands-free.
   function handleClick(event: MouseEvent<HTMLButtonElement>) {
     if (event.detail !== 0 || !canStart) return;
+    hideHoldHint();
     setIsLocked(true);
     void startRecording();
   }
@@ -513,6 +577,14 @@ export function AssistantVoiceDictation({
             <ChevronDownIcon className="size-4 rotate-180 text-text-muted motion-safe:animate-bounce" />
           </span>
         ) : null}
+        {showHoldHint ? (
+          <span
+            role="status"
+            className="pointer-events-none absolute right-0 bottom-[calc(100%+0.75rem)] z-20 rounded-xl bg-brand-charcoal px-3 py-2 text-xs font-semibold whitespace-nowrap text-white shadow-lg"
+          >
+            Segure para gravar, solte para enviar
+          </span>
+        ) : null}
         <button
           type="button"
           disabled={!canStart && !isHolding}
@@ -523,7 +595,7 @@ export function AssistantVoiceDictation({
           onClick={handleClick}
           onContextMenu={(event) => event.preventDefault()}
           aria-label="Gravar mensagem por voz"
-          title="Segure para gravar ou toque para gravar sem segurar"
+          title="Segure para gravar, solte para enviar"
           style={isHolding ? { transform: `translateY(${Math.max(-voiceLockDistance, drag.y)}px) scale(1.3)` } : undefined}
           className={`nk-focus inline-flex size-11 touch-none items-center justify-center rounded-xl text-white transition-colors select-none [-webkit-touch-callout:none] disabled:cursor-not-allowed disabled:opacity-35 ${isHolding ? "bg-red-700 shadow-lg" : "bg-gradient-to-br from-violet-700 to-blue-700 hover:from-violet-800 hover:to-blue-800"}`}
         >
