@@ -4,6 +4,7 @@ import test from "node:test";
 import { answerAssistantQuestion } from "../lib/ai/assistant.ts";
 import { transcribeAssistantVoiceWithOpenAI } from "../lib/ai/assistant-voice-transcription.ts";
 import { routeManualStockEntryAction } from "../lib/ai/manual-stock-entry-routing.ts";
+import { requiresManualStockIdentityChoice, splitServoModelAndCode } from "../lib/ai/manual-stock-list-routing.mjs";
 import { routeManualStockOutputAction } from "../lib/ai/manual-stock-output-routing.ts";
 import { normalizeSpokenStockCodes, separateQuantityFromCode } from "../lib/ai/spoken-stock-codes.ts";
 
@@ -67,4 +68,21 @@ test("a transcrição já sai corrigida", async () => {
     fetcher: async () => Response.json({ text: "Dê entrada em 1, 2A." }),
   });
   assert.equal(transcript, "Dê entrada em 1 do 2A.");
+});
+
+test("print: modelo junto com o código é o código; 100 kit é sem kit", () => {
+  assert.equal(normalizeSpokenStockCodes("Adicione no meu estoque um MBF-015 100 kit e um MBF-032 9A."),
+    "Adicione no meu estoque um MBF-015 sem kit e um MBF-032 9A.");
+  assert.equal(normalizeSpokenStockCodes("Adicione 100 kit KT-18"), "Adicione 100 kit KT-18", "100 kits de verdade continuam");
+  for (const query of ["MBF-032 9A", "MBF 032 9A", "MBF0329A", "mbf-032 9a", "Servo MBF-032 9A", "MBF-032 9A com kit"]) {
+    assert.deepEqual(splitServoModelAndCode(query), { model: "MBF032", code: "9A" }, query);
+    assert.equal(requiresManualStockIdentityChoice(query, null), false, query);
+  }
+  for (const query of ["MBF-032", "MBF-015 sem kit", "9A", "KT-18", "MBF-032 Invertido 028"]) {
+    assert.equal(splitServoModelAndCode(query), null, query);
+  }
+  assert.equal(requiresManualStockIdentityChoice("MBF-032", null), true, "só o modelo continua perguntando");
+  const route = routeManualStockEntryAction("Adicione 1 MBF-032 9A");
+  assert.equal(route.kind, "ACTION");
+  assert.equal(route.request.targetQuery, "MBF-032 9A");
 });

@@ -81,6 +81,14 @@ test("print: \"1H completo\" e 1HC encontram o kit pronto", async () => {
   assert.deepEqual(await codesOf("1HC", "COMMERCIAL_CODE"), ["BUNDLE_CODE:1HC"], "mesmo se o agente chamar de Caixa");
 });
 
+test("modelo + código: a Caixa, só se o modelo for o do servo dela", async () => {
+  for (const query of ["MBF-015 1H", "MBF0151H", "mbf 015 1h"]) {
+    assert.deepEqual(await codesOf(query), ["COMMERCIAL_CODE:1H"], query);
+    assert.deepEqual(await codesOf(query, "ITEM"), ["COMMERCIAL_CODE:1H"], `${query}: mesmo pedido como item`);
+  }
+  assert.deepEqual(await codesOf("MBF-032 1H"), [], "modelo de outro servo não escolhe a Caixa");
+});
+
 test("a Caixa e o item continuam sendo eles mesmos", async () => {
   assert.deepEqual(await codesOf("1H"), ["COMMERCIAL_CODE:1H"]);
   assert.deepEqual(await codesOf("1H completa"), ["COMMERCIAL_CODE:1H"], "caixa completa");

@@ -1,3 +1,4 @@
+import { splitServoModelAndCode } from "@/lib/ai/manual-stock-list-routing.mjs";
 import type { AssistantStockEntryTarget } from "@/lib/assistant-types";
 import {
   loadManualStockEntryTargetsByIds,
@@ -59,6 +60,14 @@ export async function resolveStockFlowTargets(
   query: string,
   requestedIdentity: "ITEM" | "COMMERCIAL_CODE" | null,
 ): Promise<{ targets: AssistantStockEntryTarget[]; failed: boolean }> {
+  const modelAndCode = splitServoModelAndCode(query);
+  if (modelAndCode) {
+    const box = await resolveManualStockEntryTargets(supabase, modelAndCode.code, "COMMERCIAL_CODE");
+    if (box.failed) return box;
+    // The model must be the box's servo: "MBF-015 9A" matches nothing.
+    const compact = (value: string) => value.toUpperCase().replace(/[^A-Z0-9]/g, "");
+    return { targets: box.targets.filter((target) => compact(target.description).includes(modelAndCode.model)), failed: false };
+  }
   const resolved = await resolveManualStockEntryTargets(supabase, query, requestedIdentity);
   if (resolved.failed || resolved.targets.length) return resolved;
 

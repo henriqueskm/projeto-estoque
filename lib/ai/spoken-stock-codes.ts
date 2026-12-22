@@ -36,8 +36,13 @@ export function separateQuantityFromCode(message: string) {
 }
 
 export function normalizeSpokenStockCodes(transcript: string) {
+  // "MBF-015 100 kit": "sem kit" heard as a number, right after a servo model.
+  const withoutKit = transcript.replace(
+    /(\b[a-z]{2,4}[\s-]*\d{2,3})\s+(?:100|cem|sen)\s+kit\b/giu,
+    "$1 sem kit",
+  );
   // Only a capital letter alone is a letter name: "um a mais" is not a code.
-  const joined = transcript.replace(
+  const joined = withoutKit.replace(
     new RegExp(`(?<![\\p{L}\\d,./-])(${numberWord}|[1-9]|1[0-2])[\\s-]+([A-Z])(?![\\p{L}\\d'’-])`, "gu"),
     (_match, amount: string, letter: string) => `${toNumber(amount)}${letter}`,
   ).replace(
