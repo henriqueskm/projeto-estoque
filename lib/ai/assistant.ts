@@ -47,6 +47,7 @@ import { routeManualStockEntryAction } from "@/lib/ai/manual-stock-entry-routing
 import {
   hasMixedManualStockIntent,
   requiresManualStockIdentityChoice,
+  statedManualStockIdentity,
 } from "@/lib/ai/manual-stock-list-routing.mjs";
 import {
   getOperationalConfirmationGuard,
@@ -163,6 +164,7 @@ export type AssistantQuestionDependencies = Partial<{
   manualStockEntryPreview: typeof createAssistantManualStockEntryPreview;
   manualStockOutputPreview: typeof createAssistantManualStockOutputPreview;
   manualStockOutputBatchPreview: typeof createAssistantManualStockOutputBatchPreview;
+  manualStockEntryBatchPreview: typeof createAssistantManualStockEntryBatchPreview;
   configurationAssemblyPreview: typeof createAssistantConfigurationAssemblyPreviewFromSelection;
   configurationDisassemblyPreview: typeof createAssistantConfigurationDisassemblyPreviewFromSelection;
   supplierOrderPickupPreview: typeof createAssistantSupplierOrderPickupPreview;
@@ -1976,12 +1978,13 @@ async function answerAssistantQuestionRouted(
         }
 
         const lines = semanticResult.action.lines.map((line) => {
-          const requestedIdentity =
-            semanticResult.action.kind === "MANUAL_STOCK_OUTPUT" &&
+          const stated = statedManualStockIdentity(message, line.targetQuery);
+          const requestedIdentity = stated ??
+            (semanticResult.action.kind === "MANUAL_STOCK_OUTPUT" &&
             line.requestedIdentity === null &&
             extractServoModelCandidate(line.targetQuery)
               ? "ITEM" as const
-              : line.requestedIdentity;
+              : line.requestedIdentity);
           return {
             ...line,
             requestedIdentity,
@@ -2002,7 +2005,8 @@ async function answerAssistantQuestionRouted(
           return retryNotFoundWithAgent(agentInput, lines.length === 1
             ? (dependencies.manualStockEntryPreview ??
                 createAssistantManualStockEntryPreview)(lines[0], { userId, profileName })
-            : createAssistantManualStockEntryBatchPreview(lines, { userId, profileName }));
+            : (dependencies.manualStockEntryBatchPreview ??
+                createAssistantManualStockEntryBatchPreview)(lines, { userId, profileName }));
         }
 
         if (lines.length === 1 && lines[0].requiresIdentityChoice) {
