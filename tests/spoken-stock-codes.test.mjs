@@ -4,7 +4,7 @@ import test from "node:test";
 import { answerAssistantQuestion } from "../lib/ai/assistant.ts";
 import { transcribeAssistantVoiceWithOpenAI } from "../lib/ai/assistant-voice-transcription.ts";
 import { routeManualStockEntryAction } from "../lib/ai/manual-stock-entry-routing.ts";
-import { requiresManualStockIdentityChoice, splitServoModelAndCode } from "../lib/ai/manual-stock-list-routing.mjs";
+import { requiresManualStockIdentityChoice, splitServoModelAndCode, statedManualStockIdentity } from "../lib/ai/manual-stock-list-routing.mjs";
 import { routeManualStockOutputAction } from "../lib/ai/manual-stock-output-routing.ts";
 import { normalizeSpokenStockCodes, separateQuantityFromCode } from "../lib/ai/spoken-stock-codes.ts";
 
@@ -85,4 +85,35 @@ test("print: modelo junto com o código é o código; 100 kit é sem kit", () =>
   const route = routeManualStockEntryAction("Adicione 1 MBF-032 9A");
   assert.equal(route.kind, "ACTION");
   assert.equal(route.request.targetQuery, "MBF-032 9A");
+});
+
+test("print: o \"sem kit\" dito vale para o item certo da lista, mesmo se a IA errar", async () => {
+  const message = "Adicione um MBF 015 sem kit e um MBF 032 9A no estoque.";
+  assert.equal(statedManualStockIdentity(message, "MBF 015"), "ITEM");
+  assert.equal(statedManualStockIdentity(message, "MBF-015"), "ITEM");
+  assert.equal(statedManualStockIdentity(message, "MBF 032 9A"), null);
+  assert.equal(statedManualStockIdentity("Baixa 2 do 1B com kit e 1 do KT-18", "1B"), "COMMERCIAL_CODE");
+  assert.equal(statedManualStockIdentity("Baixa 2 do 1B com kit e 1 do KT-18", "KT-18"), null);
+
+  const previews = [];
+  await answerAssistantQuestion(message, null, null, null, "Teste", "user-1", "Teste",
+    null, null, null, null, null, null, [],
+    { itemReferenceKind: null, lastIntent: null, statisticsPeriod: null, statisticsIntent: null, statisticsCode: null }, {
+      agentEnabled: false,
+      semanticRouter: async () => ({ status: "ROUTED", result: { intent: "ACTION", action: { kind: "MANUAL_STOCK_ENTRY", lines: [
+        { quantity: 1, targetQuery: "MBF 015", requestedIdentity: "COMMERCIAL_CODE" },
+        { quantity: 1, targetQuery: "MBF 032 9A", requestedIdentity: null },
+      ] } } }),
+      manualStockEntryBatchPreview: async (lines) => { previews.push(...lines); return { message: "ok" }; },
+    });
+  assert.deepEqual(previews.map((line) => [line.targetQuery, line.requestedIdentity, line.requiresIdentityChoice]), [
+    ["MBF 015", "ITEM", false],
+    ["MBF 032 9A", null, false],
+  ]);
+});
+
+test("print: \"MBF-015100 kit\" grudado também é sem kit", () => {
+  assert.equal(normalizeSpokenStockCodes("Coloque no meu estoque um MBF-015100 kit e um MBF-0329A."),
+    "Coloque no meu estoque um MBF-015 sem kit e um MBF-0329A.");
+  assert.deepEqual(splitServoModelAndCode("MBF-0329A"), { model: "MBF032", code: "9A" });
 });
